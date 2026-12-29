@@ -74,17 +74,37 @@
   /* The display face, shared with Cinder (ADR-0050 §⑤). */
   --font-display: "IBM Plex Serif", Georgia, "Times New Roman", serif;
 
-  --text-title: 22px;
-  --text-heading: 18px;
-  --text-body: 15px;
-  --text-small: 13px;
-  --text-micro: 12px;
+  --text-title: 18px;
+  --text-heading: 15px;
+  --text-body: 13px;
+  --text-small: 12px;
+  --text-micro: 11px;
+  --text-chat: 14px;
+  --leading-chat: 1.72; /* DSH answer sheet: 14px / 24px */
+  --tracking-ui: -0.01em;
+  --tracking-label: 0.04em;
+
+  /* DSH spacing ramp: 4 / 8 / 12 / 16 / 24 / 32 */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+
+  /* Density tokens (W2): row padding and vertical rhythm in one place.
+     Compact keeps the same type scale and only tightens the chrome. */
+  --row-pad: 12px;
+  --card-pad: 16px 18px 18px;
+  --group-gap: 16px;
+  --tab-pad: 9px 10px 10px;
 
   color: var(--text-primary);
   background-color: var(--bg-page);
   font-family: var(--font-sans);
-  font-size: 15px;
-  line-height: 1.55;
+  font-size: var(--text-body);
+  line-height: 1.6;
+  letter-spacing: var(--tracking-ui);
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
@@ -212,7 +232,7 @@ body {
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-sm);
-  padding: 16px 18px 18px;
+  padding: var(--card-pad);
 }
 
 .card__head {
@@ -830,8 +850,8 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .chat__log { flex: 1; min-height: 0; max-height: none; padding: 24px; border: 0; display: flex; flex-direction: column; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; overflow-anchor: none; }
 .chat__empty { margin: auto 0; padding: 16px 5px 22px; color: var(--text-primary); }
 .empty__eyebrow, .eyebrow { font-family: var(--font-mono); color: var(--text-tertiary); font-size: 9px; letter-spacing: .15em; }
-.chat__empty h2 { font-family: var(--font-display); font-size: 29px; font-weight: 400; line-height: 1.5; letter-spacing: -.03em; margin: 16px 0 12px; }
-.chat__empty p { color: var(--text-tertiary); font-size: 12px; line-height: 1.9; margin: 0 0 27px; }
+.chat__empty h2 { font-family: var(--font-display); font-size: 24px; font-weight: 400; line-height: 1.4; letter-spacing: -.02em; margin: 12px 0 8px; }
+.chat__empty p { color: var(--text-tertiary); font-size: var(--text-small); line-height: 1.65; margin: 0 0 18px; }
 .suggestions { display: grid; max-width: 340px; gap: 7px; }
 .suggestions button { display: flex; align-items: center; gap: 12px; border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); background: transparent; padding: 9px 12px; color: var(--text-secondary); font-size: 12px; text-align: left; }
 .suggestions button span:last-child { margin-left: auto; color: var(--text-tertiary); }
@@ -841,48 +861,122 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
    1.85 air was compensating for 13px; once the answer reads at 16px/1.7
    that stretch only makes the log feel sparse. User notes stay sans and a
    notch smaller — the same serif-answers/sans-input split Claude uses. */
-.chat__msg { border: 0; background: none; padding: 0; margin: 0 0 26px; font-size: 14px; line-height: 1.7; border-radius: 0; white-space: normal; }
-.chat__msg--user { margin-left: 32px; }
-.chat__msg--assistant { margin-right: 8px; }
-.chat__msg__meta { display: block; font-size: 10px; line-height: 1.5; color: var(--text-tertiary); margin-bottom: 7px; }
-.chat__msg--assistant .chat__msg__meta { font-family: var(--font-display); font-size: 12px; color: var(--accent); }
+.chat__msg { border: 0; background: none; padding: 0; margin: 0 0 var(--space-4); font-size: var(--text-chat); line-height: var(--leading-chat); letter-spacing: var(--tracking-ui); border-radius: 0; white-space: normal; }
+.chat__msg--user { margin-left: var(--space-5); }
+.chat__msg--assistant { margin-right: var(--space-2); }
+.chat__msg__meta { display: block; font-size: var(--text-micro); line-height: 1.5; color: var(--text-tertiary); margin-bottom: 6px; }
+.chat__msg--assistant .chat__msg__meta { font-family: var(--font-display); font-size: var(--text-small); color: var(--accent); }
 .chat__msg__text { white-space: pre-wrap; overflow-wrap: anywhere; }
 /* The model's inline reasoning, folded behind one row. Same disclosure shape
    the IDE panels use; the answer below keeps the reading voice. */
-.chat__msg__think { margin: 0 0 10px; }
+.chat__msg__think { margin: 0 0 var(--space-2); }
 .chat__msg__think > summary {
   cursor: pointer; list-style: none;
-  color: var(--text-tertiary); font-size: 12px;
+  color: var(--text-tertiary); font-size: var(--text-small);
 }
 .chat__msg__think > summary::-webkit-details-marker { display: none; }
 .chat__msg__think > summary::before { content: "\25B8  "; }
 .chat__msg__think[open] > summary::before { content: "\25BE  "; }
 .chat__msg__think__body {
-  margin: 6px 0 0 2px; padding-left: 10px;
+  margin: var(--space-1) 0 0 2px; padding-left: 10px;
   border-left: 2px solid var(--border-default);
-  color: var(--text-tertiary); font-size: 13px; line-height: 1.6;
+  color: var(--text-tertiary); font-size: var(--text-small); line-height: 1.6;
 }
-/* The answer itself goes to the serif voice (ADR-0050's IBM Plex Serif —
-   already vendored as woff2, no CDN, licence travels in src/assets/fonts).
-   That single move is what makes the log read like Claude Desktop: a serif
-   answer at true reading size on warm paper. Colour stays on the family
-   tokens — dark warm ink (#34322D), never #1a1a1a-black on pure white. */
+/* DSH answer rhythm: 14px/24px sans with -0.01em tracking, the same voice
+   Cinder's chat answers use. The serif stays on display headings only, so
+   the log reads like a workbench rather than a printed page. */
 .chat__msg--assistant .chat__msg__text {
-  font-family: var(--font-display);
-  font-size: 16px;
-  line-height: 1.7;
+  font-family: var(--font-sans);
+  font-size: var(--text-chat);
+  line-height: var(--leading-chat);
+  letter-spacing: var(--tracking-ui);
   color: var(--text-primary);
 }
 .chat__msg--user .chat__msg__text { background: var(--bg-sunken); border-radius: 13px 13px 3px 13px; padding: 10px 14px; }
-.chat__msg[data-pending="true"] .chat__msg__text:empty::after { content: "正在思考…"; color: var(--text-tertiary); font-size: 12px; }
+.chat__msg[data-pending="true"] .chat__msg__text:empty::after { content: "正在思考…"; color: var(--text-tertiary); font-size: var(--text-small); }
 .chat__msg[data-failed="true"] .chat__msg__meta { color: var(--danger); }
+
+/* Rendered Markdown in assistant answers — DSH rhythm: 14px/24px with real
+   block gaps (16px between paragraphs, 6px between list items), tight headings
+   and a quiet code surface. Only assistant messages get this treatment; user
+   messages stay plain text. */
+.chat__msg--assistant .chat__msg__text > p { margin: var(--space-4) 0; }
+.chat__msg--assistant .chat__msg__text > :first-child { margin-top: 0; }
+.chat__msg--assistant .chat__msg__text > :last-child { margin-bottom: 0; }
+.chat__msg--assistant .chat__msg__text h1,
+.chat__msg--assistant .chat__msg__text h2,
+.chat__msg--assistant .chat__msg__text h3,
+.chat__msg--assistant .chat__msg__text h4 {
+  font-size: var(--text-chat);
+  font-weight: 600;
+  line-height: var(--leading-chat);
+  letter-spacing: var(--tracking-ui);
+  margin: var(--space-4) 0 var(--space-2);
+  color: var(--text-primary);
+}
+.chat__msg--assistant .chat__msg__text ul,
+.chat__msg--assistant .chat__msg__text ol {
+  margin: var(--space-2) 0;
+  padding-left: 20px;
+}
+.chat__msg--assistant .chat__msg__text li { margin: 6px 0; }
+.chat__msg--assistant .chat__msg__text strong { font-weight: 600; color: var(--text-primary); }
+.chat__msg--assistant .chat__msg__text a { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
+.chat__msg--assistant .chat__msg__text :not(pre) > code {
+  font-family: var(--font-mono);
+  font-size: .9em;
+  padding: 1px 4px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+  background: var(--bg-sunken);
+}
+.chat__msg--assistant .chat__msg__text pre {
+  margin: var(--space-3) 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--bg-sunken);
+  overflow-x: auto;
+}
+.chat__msg--assistant .chat__msg__text pre code {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--text-primary);
+}
+.chat__msg--assistant .chat__msg__text blockquote {
+  margin: var(--space-3) 0;
+  padding-left: 10px;
+  border-left: 2px solid var(--accent);
+  color: var(--text-secondary);
+}
+.chat__msg--assistant .chat__msg__text blockquote p { margin: 6px 0; }
+.chat__msg--assistant .chat__msg__text hr {
+  border: 0;
+  border-top: 1px solid var(--border-subtle);
+  margin: var(--space-4) 0;
+}
+.chat__msg--assistant .chat__msg__text table {
+  border-collapse: collapse;
+  width: 100%;
+  margin: var(--space-3) 0;
+  font-size: var(--text-small);
+}
+.chat__msg--assistant .chat__msg__text th,
+.chat__msg--assistant .chat__msg__text td {
+  border: 1px solid var(--border-subtle);
+  padding: 5px 8px;
+  text-align: left;
+  vertical-align: top;
+}
+.chat__msg--assistant .chat__msg__text th { background: var(--bg-sunken); font-weight: 600; }
 /* The composer owns the bottom edge of the window and must paint above the
    floating "back to latest" pill; without a stacking context the absolutely
    positioned pill drew over the textarea and the send key. */
 .composer-area { position: relative; z-index: 1; flex-shrink: 0; padding: 8px 18px 13px; }
 .chat__form { display: flex; flex-direction: column; gap: 0; margin: 0; align-items: stretch; border: 1px solid var(--border-default); border-radius: 17px; background: var(--bg-card); padding: 13px 13px 10px; box-shadow: var(--shadow-sm); transition: border-color 140ms ease; }
 .chat__form:focus-within { border-color: var(--border-default); }
-#chat-input { display: block; border: 0; outline: 0; resize: none; background: transparent; color: var(--text-primary); padding: 1px 2px 8px; font-size: 14px; line-height: 1.7; min-height: 65px; max-height: 132px; width: 100%; }
+#chat-input { display: block; border: 0; outline: 0; resize: none; background: transparent; color: var(--text-primary); padding: 1px 2px 8px; font-size: var(--text-chat); line-height: var(--leading-chat); min-height: 65px; max-height: 132px; width: 100%; }
 #chat-input::placeholder { color: var(--text-tertiary); opacity: 1; }
 /* The column form stretches its children, but a stretched flex item still
    refuses to go below its min-content — and a select's automatic minimum is
@@ -954,16 +1048,12 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .sheet[open] { display: flex; flex-direction: column; }
 .sheet::backdrop { background: rgba(26,23,18,.3); backdrop-filter: blur(3px); }
 .sheet__head { display: flex; align-items: center; justify-content: space-between; padding: 20px 24px 16px; border-bottom: 1px solid var(--border-subtle); flex-shrink: 0; }
-.sheet__head h2 { margin: 3px 0 0; font-family: var(--font-display); font-size: 20px; font-weight: 500; }
+.sheet__head h2 { margin: 3px 0 0; font-family: var(--font-display); font-size: 18px; font-weight: 500; letter-spacing: var(--tracking-ui); }
 .sheet__body { padding: 0 24px 24px; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; }
-.appearance-row { display: flex; align-items: center; justify-content: space-between; padding: 20px 0; }
-.appearance-row h3 { margin: 0; font-size: 13px; font-weight: 500; }
-.appearance-row p { margin: 4px 0 0; font-size: 11px; color: var(--text-tertiary); }
-.appearance-row .btn { margin: 0; }
 .sheet .card, .view--settings .card { padding: 22px 0; border: 0; border-top: 1px solid var(--border-subtle); border-radius: 0; box-shadow: none; background: transparent; }
 .card__head { flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
-.card__title { font-size: 16px; }
-.card__hint { font-size: 11px; line-height: 1.8; }
+.card__title { font-size: var(--text-heading); letter-spacing: var(--tracking-ui); }
+.card__hint { font-size: var(--text-small); line-height: 1.6; }
 .card__head .chip { white-space: normal; max-width: 100%; }
 .chip { font-size: 10px; padding: 1px 6px; line-height: 16px; border-color: var(--border-subtle); }
 .btn { margin-top: 0; border-color: var(--border-default); padding: 6px 10px; min-height: 28px; font-size: 11px; }
@@ -989,7 +1079,7 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .topic-sheet .sheet__body { padding-top: 20px; }
 .topic-sheet .card__hint { margin: 12px 0 20px; }
 .topic-list { list-style: none; padding: 0; margin: 0; }
-.topic-item { width: 100%; text-align: left; padding: 12px; margin-bottom: 5px; border: 1px solid transparent; border-radius: var(--radius-sm); background: transparent; color: var(--text-primary); }
+.topic-item { width: 100%; text-align: left; padding: var(--row-pad); margin-bottom: 5px; border: 1px solid transparent; border-radius: var(--radius-sm); background: transparent; color: var(--text-primary); }
 .topic-item:hover { background: var(--bg-sunken); }
 .topic-item[aria-current="true"] { background: var(--accent-soft); border-color: var(--border-subtle); }
 .topic-item strong { display: block; font-size: 13px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -1089,7 +1179,7 @@ body { background: transparent; }
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 9px 10px 10px;
+  padding: var(--tab-pad);
   border: 0;
   background: transparent;
   color: var(--text-tertiary);
@@ -1118,7 +1208,6 @@ body { background: transparent; }
 .tab__dot[data-state="ok"] { background: var(--success); }
 .tab__dot[data-state="warn"] { background: var(--warning); }
 .settings-panel > .card:first-child { border-top: 0; }
-.settings-panel > .appearance-row:first-child { padding-top: 14px; }
 .icon-btn--quiet { opacity: .55; }
 .icon-btn--quiet:hover, .icon-btn--quiet:focus-visible { opacity: 1; }
 
@@ -1150,21 +1239,15 @@ body { background: transparent; }
 .companion__bubble[data-visible="true"] { opacity: 1; transform: translate(-50%, 0); }
 .companion__bubble:empty { display: none; }
 
-/* The pet is a cat, not a lantern: the mark is the character itself, so it
-   fills the whole 80px and the glow lives behind it. */
+/* ------------------------------------------------------ 桌宠 the robot */
+/* A light, always-awake robot: a thin hairline outline on paper, two separate
+   eyes that follow the pointer, and one teal status dot. No heavy ink frame,
+   no antenna/ears, no sleep state — a robot stays on duty. Every motion is a
+   CSS transform on a vector shape, so there is no frame to cross-fade. */
+
 .lantern { position: relative; width: 80px; height: 80px; cursor: grab; touch-action: none; }
 .lantern:active { cursor: grabbing; }
 .lantern img { user-select: none; -webkit-user-drag: none; }
-
-/* ------------------------------------------------------ 桌宠 the bot */
-/* A vector character. Every part is a shape the CSS moves — eyes translate,
-   antenna sways, arms swing — so there is no frame to cross-fade and no
-   neck seam to hide. That continuity is what the previous bitmap cat could
-   only approximate (seven head frames cut from one canvas plus a 140-row
-   body overlap to bury the joint), and it is why this reads as "smooth".
-
-   The colour pair is the family's: ink on paper, with the teal signature the
-   rest of Warden already uses. */
 
 .pet {
   position: relative;
@@ -1185,191 +1268,87 @@ body { background: transparent; }
   overflow: visible;
 }
 
-/* The shell is the character's silhouette: the inverse seal, exactly as the
-   brand mark draws it — ink field carrying paper detail. Using the field/ink
-   PAIR (not a hardcoded ink) is what makes the bot invert with the theme
-   instead of going dark-on-dark in dark mode. */
-.pet__shell { fill: var(--brand-field, #34322D); }
+/* Light paper body with a hairline outline — never a heavy ink slab. */
+.pet__shell {
+  fill: var(--bg-card, #FBFAF8);
+  stroke: var(--border-default, #857E6C);
+  stroke-width: 1.5;
+  stroke-opacity: .7;
+}
+.pet__screen { fill: var(--bg-sunken, #ECEAE4); opacity: .45; }
 
-/* The screen is the face's ground — the paper colour knocked out of the ink,
-   exactly the inverse-seal relationship the mark uses. */
-.pet__screen { fill: var(--brand-ink, #F7F4EE); }
-
-/* Eyes are the gaze. Translating them inside the screen is the whole turn:
-   no second frame, no cross-fade, continuous by construction. */
+/* Two separate oval eyes, translated inside the face for the gaze. */
 .pet__eyes {
-  fill: var(--brand-field, #34322D);
-  translate: calc(var(--look-x) * 7px) calc(var(--look-y) * 5px);
+  translate: calc(var(--look-x) * 5px) calc(var(--look-y) * 3.6px);
   transition: none; /* the rAF easing in companion.ts IS the smoothing */
 }
-
-/* The iris carries the gradient. The fill has to sit on the shape itself:
-   a fill inherited from .pet__eyes would beat the presentation attribute,
-   and the eye would go back to flat ink. */
 .pet__iris { fill: url(#pet-iris); }
-
 .pet__eye { transform-box: fill-box; transform-origin: center; }
 .pet[data-look="blink"] .pet__eye { scale: 1 .1; }
-/* Sleepy is the only closed-eye look, and it is a closed LID, not a slit:
-   the ellipses fade out and two down-bowed arcs take their place. Pressing
-   the ellipse flat read as a squint — the face the user rejected. */
-.pet[data-look="sleepy"] .pet__eye { opacity: 0; }
-.pet[data-look="sleepy"] .pet__spark,
-.pet[data-look="sleepy"] .pet__mouth--o { opacity: 0; }
-.pet[data-look="sleepy"] .pet__eyes--closed { opacity: 1; }
+.pet__spark { fill: var(--bg-card, #FBFAF8); }
 
-/* The shut lids: drawn once, hidden outside the nap. They inherit the gaze
-   offset, so a sleeping pet still turns its face toward the pointer. */
-.pet__eyes--closed {
+/* Hairline arms and the single teal status dot (no antenna). */
+.pet__arm {
   fill: none;
-  stroke: var(--brand-field, #34322D);
-  stroke-width: 3.2;
+  stroke: var(--text-primary, #34322D);
+  stroke-width: 2;
   stroke-linecap: round;
-  opacity: 0;
-  translate: calc(var(--look-x) * 7px) calc(var(--look-y) * 5px);
-  transition: opacity 180ms ease;
+  stroke-opacity: .6;
 }
+.pet__arm--left { transform-box: fill-box; transform-origin: 100% 0%; }
+.pet__arm--right { transform-box: fill-box; transform-origin: 0% 0%; }
+.pet__status { fill: var(--accent, #2F6B63); }
 
-/* The antenna is the tell that it is paying attention: it leans toward the
-   pointer a beat behind the eyes, then sways on its own. */
-.pet__antenna line {
-  stroke: var(--brand-field, #34322D);
-  stroke-width: 3;
-  stroke-linecap: round;
-}
-.pet__bulb { fill: var(--accent, #2F6B63); }
-.pet__antenna {
-  transform-box: fill-box;
-  transform-origin: 50% 100%;
-  rotate: calc(var(--look-x) * 9deg);
-  animation: pet-antenna-sway 5.2s ease-in-out infinite;
-}
-
-/* Arms stay relaxed at rest and only move when the mood asks. */
-.pet__arm { fill: var(--brand-field, #34322D); }
-.pet__arm--left { transform-box: fill-box; transform-origin: 50% 0%; }
-.pet__arm--right { transform-box: fill-box; transform-origin: 50% 0%; }
-
-/* The thinking dots replace the mouth while the model works. */
 .pet__think { fill: var(--accent, #2F6B63); opacity: 0; }
 .pet__think circle { animation: pet-think-dot 1.2s ease-in-out infinite; }
 .pet__think circle:nth-child(2) { animation-delay: .16s; }
 .pet__think circle:nth-child(3) { animation-delay: .32s; }
 
-/* ------------------------------------------------- the face, per mood */
-/* The resting face is two big, clearly OPEN eyes: full ovals with a small
-   bright spark each, and a mouth small enough to stay a mouth. Nothing about
-   it may read as closed — closed eyes belong to sleep and to the blink beat,
-   nowhere else. Every other expression swaps this pair; the body is not the
-   message. */
-
-/* A spark is a highlight, not a hole. Keeping it small is what lets the oval
-   keep a closed outline at 1× — the earlier cut-out read as two slits. */
-.pet__spark { fill: var(--brand-ink, #F7F4EE); }
-
-/* Happy: the open ovals become ^ arcs, wide enough to replace them. */
+/* Happy: two ^ arcs with a clear gap between them. */
 .pet__eyes--smile {
   fill: none;
-  stroke: var(--brand-field, #34322D);
-  stroke-width: 3.2;
+  stroke: var(--text-primary, #34322D);
+  stroke-width: 2.2;
   stroke-linecap: round;
   opacity: 0;
 }
 .pet[data-mood="happy"] .pet__eyes { opacity: 0; }
 .pet[data-mood="happy"] .pet__eyes--smile { opacity: 1; }
 
-/* Surprise and error: a small round mouth — the only mouth this pet has.
-   The resting face has none; the eyes carry it. */
+/* Surprise and error: one small round mouth. */
 .pet__mouth--o {
   fill: none;
-  stroke: var(--brand-field, #34322D);
-  stroke-width: 2;
+  stroke: var(--text-primary, #34322D);
+  stroke-width: 1.8;
   opacity: 0;
 }
 .pet[data-mood="surprised"] .pet__mouth--o,
 .pet[data-mood="error"] .pet__mouth--o { opacity: 1; }
-
-/* Thinking: the eyes narrow — attention has a shape — while the mouth is
-   already gone and the three dots carry the screen. */
 .pet[data-mood="thinking"] .pet__eye { scale: 1 .82; }
-
-/* Surprised: the eyes open wider, in step with the pop. */
+.pet[data-mood="thinking"] .pet__mouth--o { opacity: 0; }
+.pet[data-mood="thinking"] .pet__think { opacity: 1; }
 .pet[data-mood="surprised"] .pet__eye { scale: 1.16; }
 
 /* ---------------------------------------------------------- the motion */
 @keyframes pet-float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-3px); } }
-@keyframes pet-antenna-sway { 0%, 100% { rotate: -2deg; } 50% { rotate: 2deg; } }
 @keyframes pet-think-dot { 0%, 100% { opacity: .25; } 50% { opacity: 1; } }
 @keyframes pet-hop { 0% { transform: translateY(0) scale(1); } 30% { transform: translateY(-6px) scale(.98, 1.03); } 55% { transform: translateY(0) scale(1.04, .96); } 78% { transform: translateY(-1.5px) scale(.99, 1.01); } 100% { transform: translateY(0) scale(1); } }
 @keyframes pet-lean { 0%, 100% { transform: translateY(0) rotate(-1.5deg); } 50% { transform: translateY(-2px) rotate(2deg); } }
 @keyframes pet-pop { 0% { transform: scale(1); } 45% { transform: scale(1.06, 1.08) translateY(-3px); } 100% { transform: scale(1); } }
 @keyframes pet-shake { 0%, 100% { transform: rotate(0) translateX(0); } 25% { transform: rotate(-4deg) translateX(-2%); } 75% { transform: rotate(4deg) translateX(2%); } }
-@keyframes pet-dangle { 0%, 100% { transform: rotate(-3deg) translateY(0); } 50% { transform: rotate(4deg) translateY(2px); } }
 
 /* ------------------------------------------------------- the moods */
-/* Curious — lean in, and the antenna goes forward with it. */
 .pet[data-mood="curious"] { animation: pet-lean 2.4s ease-in-out infinite; }
-
-/* Happy — one hop, and the eyes turn into ^ for the beat: the face carries
-   the mood, because a hop alone does not survive a still frame. */
 .pet[data-mood="happy"] { animation: pet-hop 560ms cubic-bezier(.3, .8, .4, 1); }
-.pet[data-mood="happy"] .pet__bulb { fill: var(--accent-light, #5FB3A6); }
-
-/* Thinking — the o mouth stays hidden and three pulsing dots carry the screen. */
-.pet[data-mood="thinking"] .pet__mouth--o { opacity: 0; }
-.pet[data-mood="thinking"] .pet__think { opacity: 1; }
-.pet[data-mood="thinking"] .pet__antenna { animation-duration: 2.1s; }
-
-/* Surprised — a pop and a wider stance of the bulb. */
 .pet[data-mood="surprised"] { animation: pet-pop 480ms cubic-bezier(.3, 1.4, .5, 1); }
-.pet[data-mood="surprised"] .pet__bulb {
-  fill: var(--danger, #DE7676);
-  scale: 1.35;
-  transform-box: fill-box;
-  transform-origin: center;
-}
-
-/* Sleeping — this is the resting state, not a sulk. The lids shut, the float
-   slows, the halo dims, and one drool bead shows at the corner. Any
-   interaction wakes it: there is no mood to apologise for and no line. */
-.pet[data-mood="sleeping"] .pet__eyes { translate: 0 0; }
-.pet[data-mood="sleeping"] .pet__halo { opacity: .45; }
-.pet[data-mood="sleeping"] .pet__drool { opacity: .8; }
-
-/* The drool is the nap's one bit of comedy, and it has to be legible at the
-   real 80px pet: a hairline strand disappears, so the strand is thicker than
-   the lid stroke and the bead is a proper drop. Drawn once, invisible outside
-   the nap — the waking face keeps the eyes as its only feature. */
-.pet__drool {
-  fill: var(--brand-field, #34322D);
-  opacity: 0;
-  transition: opacity 220ms ease;
-}
-.pet__drool-strand {
-  fill: none;
-  stroke: var(--brand-field, #34322D);
-  stroke-width: 2.6;
-  stroke-linecap: round;
-  transform-box: fill-box;
-  transform-origin: 50% 0%;
-}
-.pet__drool-bead { transform-box: fill-box; transform-origin: 50% 40%; }
-.pet[data-mood="sleeping"] .pet__drool-strand { animation: pet-drool-strand 4.2s ease-in-out infinite; }
-.pet[data-mood="sleeping"] .pet__drool-bead { animation: pet-drool-bead 4.2s ease-in-out infinite; }
-@keyframes pet-drool-strand { 0%, 100% { scale: 1 .9; } 50% { scale: 1 1.05; } }
-@keyframes pet-drool-bead { 0%, 100% { translate: 0 0; scale: .92; } 50% { translate: 0 .6px; scale: 1.05; } }
-
-/* Dragging — it hangs from the pointer and swings. */
+.pet[data-mood="surprised"] .pet__status { fill: var(--danger, #DE7676); }
 .pet[data-mood="dragging"] { animation: none; rotate: -8deg; }
 .pet[data-mood="dragging"] .pet__arm--left { rotate: -28deg; }
 .pet[data-mood="dragging"] .pet__arm--right { rotate: 28deg; }
-
-/* Error — a huff and a shake; the bulb goes red and stays red for the beat. */
 .pet[data-mood="error"] { animation: pet-shake 340ms ease-in-out 2; }
-.pet[data-mood="error"] .pet__bulb { fill: var(--danger, #DE7676); }
+.pet[data-mood="error"] .pet__status { fill: var(--danger, #DE7676); }
 
 /* --------------------------------------------------------- the halo */
-/* A soft glow so the bot sits on the desktop instead of hovering over it. */
 .pet__halo {
   position: absolute;
   left: 50%;
@@ -1378,7 +1357,7 @@ body { background: transparent; }
   height: 46%;
   transform: translateX(-50%);
   border-radius: 50%;
-  background: radial-gradient(ellipse at center, rgba(47, 107, 99, .3) 0%, rgba(47, 107, 99, .09) 46%, transparent 72%);
+  background: radial-gradient(ellipse at center, rgba(47, 107, 99, .24) 0%, rgba(47, 107, 99, .07) 46%, transparent 72%);
   filter: blur(5px);
   opacity: .8;
   transition: opacity 260ms ease;
@@ -1393,55 +1372,89 @@ body { background: transparent; }
   height: 7%;
   transform: translateX(-50%);
   border-radius: 50%;
-  background: radial-gradient(ellipse at center, rgba(52, 50, 45, .32) 0%, transparent 70%);
+  background: radial-gradient(ellipse at center, rgba(52, 50, 45, .28) 0%, transparent 70%);
   filter: blur(2px);
   opacity: .5;
   transition: transform 260ms ease, opacity 260ms ease;
   pointer-events: none;
   z-index: 0;
 }
-.pet[data-mood="happy"] .pet__halo { opacity: 1; }
-.pet[data-mood="curious"] .pet__halo { opacity: .9; }
-.pet[data-mood="thinking"] .pet__halo { opacity: .95; }
+.pet[data-mood="happy"] .pet__halo,
+.pet[data-mood="curious"] .pet__halo,
+.pet[data-mood="thinking"] .pet__halo { opacity: 1; }
 .pet[data-mood="dragging"] .pet__shadow { transform: translateX(-50%) scale(.7); opacity: .28; }
 .pet[data-mood="happy"] .pet__shadow { transform: translateX(-50%) scale(1.1); }
 
-/* Asleep: the float slows and the eyes shut — no half-close, no sulk. */
-.pet[data-look="sleepy"] { animation-duration: 7s; }
-
 @media (prefers-reduced-motion: reduce) {
-  .pet, .pet__antenna, .pet__think circle { animation: none !important; transition: none !important; rotate: 0deg; translate: 0 0; }
+  .pet, .pet__think circle { animation: none !important; transition: none !important; rotate: 0deg; translate: 0 0; }
   .pet__eyes { translate: 0 0; }
 }
 
-@media (min-width: 700px) {
-  .app { border-inline: 1px solid var(--border-subtle); }
-  .conversation { padding-inline: clamp(0px, 3vw, 28px); }
-  .chat__empty { max-width: 430px; width: 100%; margin-inline: auto; }
-  .chat__empty h2 { font-size: 34px; }
-  .suggestions { max-width: none; }
-  .sheet { margin: auto; height: min(86dvh, 800px); border-radius: 20px; }
+/* Appearance groups inside the General settings tab. A compact vertical list
+   of labelled controls, not Cinder's two-column workbench shell. */
+.appearance-group {
+  padding: var(--group-gap) 0;
+  border-bottom: 1px solid var(--border-subtle);
 }
-@media (max-width: 400px) {
-  .brand { padding-inline: 16px; }
-  .brand__actions { gap: 0; }
-  .icon-btn { width: 31px; height: 31px; padding: 5px; }
-  .topic-bar { padding-inline: 18px; }
-  .chat__log { padding-inline: 18px; }
-  .composer-area { padding-inline: 12px; }
-  .chat__empty h2 { font-size: 27px; }
-  .sheet__body, .sheet__head { padding-inline: 18px; }
-  .sync-label { font-size: 9px; }
+.appearance-group:first-child { padding-top: var(--space-3); }
+.appearance-group h3 { margin: 0; font-size: var(--text-body); font-weight: 600; letter-spacing: var(--tracking-ui); }
+.appearance-group p { margin: var(--space-1) 0 var(--space-2); font-size: var(--text-small); line-height: 1.6; color: var(--text-tertiary); }
+
+.segmented {
+  display: inline-flex;
+  padding: 2px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--bg-sunken);
+  gap: 2px;
 }
-@media (max-height: 660px) {
-  .chat__empty { padding-block: 4px 12px; }
-  .chat__empty h2 { font-size: 24px; margin-block: 9px; }
-  .chat__empty p { margin-bottom: 14px; }
-  .suggestions { gap: 5px; }
-  .suggestions button { padding-block: 7px; }
-  .composer-area { padding-bottom: 8px; }
-  #chat-input { min-height: 46px; }
+.segmented__btn {
+  padding: 5px 11px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--text-small);
+  letter-spacing: var(--tracking-ui);
+  cursor: pointer;
 }
-@media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+.segmented__btn:hover { color: var(--text-primary); }
+.segmented__btn[aria-pressed="true"] {
+  background: var(--bg-card);
+  color: var(--accent);
+  box-shadow: var(--shadow-sm);
+  font-weight: 600;
 }
+
+/* Process row (W1): a status chip, tool name and argument summary on one
+   quiet line; expanding shows the literal result or failure. */
+.tool-panel__summary { display: flex; align-items: center; gap: 6px; }
+.tool-panel__summary::before { content: "▸ "; flex: none; }
+.tool-panel[open] .tool-panel__summary::before { content: "▾ "; }
+.tool-panel__chip {
+  flex: none;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-family: var(--font-sans, system-ui, sans-serif);
+  font-size: 9px;
+  color: var(--text-secondary);
+  background: var(--bg-hover, rgba(0,0,0,.12));
+}
+.tool-panel[data-state="running"] .tool-panel__chip { color: var(--accent); }
+.tool-panel[data-state="error"] .tool-panel__chip { color: var(--danger); }
+.tool-panel__label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tool-panel[data-state="error"] .tool-panel__body { color: var(--danger); }
+.chat-error__action {
+  display: inline-block;
+  margin: 0 4px 8px;
+  padding: 3px 8px;
+  border: 1px solid var(--border-default);
+  border-radius: 5px;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  font-size: 10px;
+  cursor: pointer;
+}
+.chat-error__action[hidden] { display: none; }

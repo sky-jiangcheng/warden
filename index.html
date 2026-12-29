@@ -268,9 +268,38 @@
         </div>
 
         <div class="settings-panel" id="panel-general" role="tabpanel" aria-labelledby="tab-general" hidden>
-          <section class="appearance-row">
-            <div><h3>外观</h3><p>沿用 Cinder 家族的纸与墨 · 三态：跟随系统 / 浅色 / 深色</p></div>
-            <button class="btn" id="theme-toggle" type="button">跟随系统</button>
+          <section class="appearance-group">
+            <h3>配色</h3>
+            <p>沿用 Cinder 家族的纸与墨 · Warden 签名是守夜青，也可切到石墨蓝</p>
+            <div class="segmented" id="palette-options" role="group" aria-label="配色">
+              <button class="segmented__btn" type="button" data-palette="warm" aria-pressed="true">守夜青</button>
+              <button class="segmented__btn" type="button" data-palette="slate" aria-pressed="false">石墨蓝</button>
+            </div>
+          </section>
+
+          <section class="appearance-group">
+            <h3>明暗</h3>
+            <p>跟随系统，或固定浅色 / 深色 · 三态沿用家族约定</p>
+            <div class="segmented" id="theme-options" role="group" aria-label="明暗">
+              <button class="segmented__btn" type="button" data-theme-pref="system" aria-pressed="true">跟随系统</button>
+              <button class="segmented__btn" type="button" data-theme-pref="light" aria-pressed="false">浅色</button>
+              <button class="segmented__btn" type="button" data-theme-pref="dark" aria-pressed="false">深色</button>
+            </div>
+          </section>
+
+          <section class="appearance-group">
+            <h3>密度</h3>
+            <p>行高与间距 · 紧凑模式让 480×760 主窗一屏多看几条</p>
+            <div class="segmented" id="density-options" role="group" aria-label="密度">
+              <button class="segmented__btn" type="button" data-density-pref="comfortable" aria-pressed="true">舒适</button>
+              <button class="segmented__btn" type="button" data-density-pref="compact" aria-pressed="false">紧凑</button>
+            </div>
+          </section>
+
+          <section class="appearance-group">
+            <h3>语言</h3>
+            <p>当前界面仅提供中文；英文界面需整站文案抽取，不引入 i18next 依赖，也不展示半翻译的开关</p>
+            <span class="chip chip--quiet" id="lang-current">中文</span>
           </section>
 
           <section class="card">
@@ -313,7 +342,7 @@
         <div class="scope-form"><label for="topic-scope">当前主题的仓库归属</label><div class="form__row"><select class="field" id="topic-scope" aria-label="对话仓库归属" title="对话仓库归属；回复中不可改，空闲主题可改挂或清除"><option value="">不附加仓库</option></select></div><p class="meta" id="topic-scope-note">回复中不可改；空闲主题可改挂或清除。归属决定下次回复能否写入交接。</p></div>
       </div>
     </dialog>
-    <div class="companion" id="companion-surface" aria-label="Warden 桌宠" data-mood="sleeping">
+    <div class="companion" id="companion-surface" aria-label="Warden 桌宠" data-mood="idle">
       <p class="companion__bubble" id="companion-bubble" role="status" aria-live="polite"></p>
       <div class="lantern" id="companion-drag" title="点我对话 · 拖动可移动" role="button" tabindex="0" aria-label="Warden 桌宠，点击打开对话，拖动可移动窗口">
         <!-- The bot: a vector character, not a stack of pictures.
@@ -330,81 +359,47 @@
 
              Parts are addressed by class so every animation lives in CSS;
              companion.ts only sets data-mood / data-look / --look-x / --look-y. -->
-        <div class="pet" id="pet" data-mood="sleeping" data-look="sleepy">
+        <div class="pet" id="pet" data-mood="idle" data-look="neutral">
           <span class="pet__halo" aria-hidden="true"></span>
           <span class="pet__shadow" aria-hidden="true"></span>
           <svg class="pet__bot" viewBox="0 0 100 100" role="img" aria-label="Warden 桌宠">
             <defs>
-              <!-- The iris: the pet's accent family, brighter toward an upper
-                   core so the eye reads as a lit sphere instead of a flat
-                   cut-out. Fixed colour on purpose — a coloured part, like the
-                   antenna bulb, not part of the ink/paper inversion. -->
               <radialGradient id="pet-iris" cx="50%" cy="38%" r="50%">
                 <stop offset="0" stop-color="#5FB3A6" />
                 <stop offset="0.55" stop-color="#2F6B63" />
                 <stop offset="1" stop-color="#34322D" />
               </radialGradient>
             </defs>
-            <!-- antenna -->
-            <g class="pet__antenna">
-              <line x1="50" y1="30" x2="50" y2="16" />
-              <circle class="pet__bulb" cx="50" cy="13" r="4.5" />
-            </g>
-            <!-- arms -->
-            <g class="pet__arm pet__arm--left"><rect x="8" y="52" width="8" height="20" rx="4" /></g>
-            <g class="pet__arm pet__arm--right"><rect x="84" y="52" width="8" height="20" rx="4" /></g>
-            <!-- head: the shell, then the screen the face lives on -->
-            <rect class="pet__shell" x="17" y="28" width="66" height="56" rx="20" />
-            <rect class="pet__screen" x="25" y="37" width="50" height="38" rx="14" />
-            <!-- eyes move inside the screen, so the gaze is a translate -->
-            <!-- The face lives on a screen, so the eyes read as shapes, not
-                 dots: two uprights carry the gaze and one highlight each says
-                 "looking at you" rather than "drawn open". Both sit inside
-                 .pet__eyes so a blink and the gaze move the pair together. -->
+            <!-- Thin hairline arms: a hint of a body, not heavy limbs. -->
+            <g class="pet__arm pet__arm--left"><line x1="21" y1="57" x2="12" y2="61" /></g>
+            <g class="pet__arm pet__arm--right"><line x1="79" y1="57" x2="88" y2="61" /></g>
+            <!-- A light paper pebble with a hairline outline: no thick ink
+                 frame, no antenna/ears. The teal status dot is the robot's
+                 single accent. -->
+            <rect class="pet__shell" x="19" y="24" width="62" height="54" rx="22" />
+            <rect class="pet__screen" x="25" y="31" width="50" height="36" rx="16" />
+            <!-- Two separate eyes with a clear gap; never merged into a line. -->
             <g class="pet__eyes">
               <g class="pet__eye pet__eye--left">
-                <ellipse cx="39.2" cy="55.2" rx="9.2" ry="11.6" class="pet__iris" />
-                <circle class="pet__spark" cx="36.2" cy="50.2" r="3.1" />
-                <circle class="pet__spark pet__spark--small" cx="42.5" cy="60.2" r="1.5" />
+                <ellipse cx="40" cy="49" rx="4.8" ry="6.4" class="pet__iris" />
+                <circle class="pet__spark" cx="38.4" cy="46.4" r="1.5" />
               </g>
               <g class="pet__eye pet__eye--right">
-                <ellipse cx="60.8" cy="55.2" rx="9.2" ry="11.6" class="pet__iris" />
-                <circle class="pet__spark" cx="57.8" cy="50.2" r="3.1" />
-                <circle class="pet__spark pet__spark--small" cx="64.1" cy="60.2" r="1.5" />
+                <ellipse cx="60" cy="49" rx="4.8" ry="6.4" class="pet__iris" />
+                <circle class="pet__spark" cx="58.4" cy="46.4" r="1.5" />
               </g>
             </g>
-            <!-- Happy is a face, not only a hop: two ^ arcs, drawn once and
-                 hidden until data-mood=happy. -->
             <g class="pet__eyes--smile">
-              <path class="pet__eye-smile pet__eye-smile--left" d="M30 57.8 Q39.2 49.4 48.4 57.8" />
-              <path class="pet__eye-smile pet__eye-smile--right" d="M51.6 57.8 Q60.8 49.4 70 57.8" />
+              <path class="pet__eye-smile pet__eye-smile--left" d="M33 51 Q40 44.5 47 51" />
+              <path class="pet__eye-smile pet__eye-smile--right" d="M53 51 Q60 44.5 67 51" />
             </g>
-            <!-- Sleep is a closed lid, not a squint: two down-bowed arcs take
-                 over from the ellipses, drawn once and shown only while the
-                 pet naps. Pressing the ellipse flat made a slit, which reads as
-                 a squint at the user rather than as sleep. -->
-            <g class="pet__eyes--closed">
-              <path class="pet__lid pet__lid--left" d="M30 56.4 Q39.2 62 48.4 56.4" />
-              <path class="pet__lid pet__lid--right" d="M51.6 56.4 Q60.8 62 70 56.4" />
-            </g>
-            <!-- No mouth at rest. The eyes are the whole face: a small mouth
-                 under them narrowed the read to "emoji", and at 1× it becomes
-                 a smudge. Surprise and error still get the round one below. -->
-            <!-- the round mouth for surprise and error, hidden by default -->
-            <circle class="pet__mouth--o" cx="50" cy="66.6" r="2.1" />
-            <!-- The drool: the nap's one bit of comedy. A short strand and a
-                 bead at the corner, drawn once and shown only while sleeping,
-                 so the resting face keeps the eyes as its only feature. -->
-            <g class="pet__drool">
-              <path class="pet__drool-strand" d="M52.6 65.2 Q53.1 68.4 53.8 70.8" />
-              <circle class="pet__drool-bead" cx="53.9" cy="72" r="2.5" />
-            </g>
-            <!-- the thinking dots, hidden until data-mood=thinking -->
+            <circle class="pet__mouth--o" cx="50" cy="62.5" r="2" />
             <g class="pet__think">
-              <circle cx="40" cy="66.5" r="1.7" />
-              <circle cx="50" cy="66.5" r="1.7" />
-              <circle cx="60" cy="66.5" r="1.7" />
+              <circle cx="41" cy="62.5" r="1.5" />
+              <circle cx="50" cy="62.5" r="1.5" />
+              <circle cx="59" cy="62.5" r="1.5" />
             </g>
+            <circle class="pet__status" cx="72" cy="69" r="2.1" />
           </svg>
         </div>
       </div>

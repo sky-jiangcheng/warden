@@ -198,21 +198,6 @@ function initSettingsTabs(): void {
 /// script in index.html mirrors the same resolution to avoid a flash.
 type ThemePref = "system" | "light" | "dark";
 const THEME_KEY = "warden-theme";
-const THEME_LABEL: Record<ThemePref, string> = {
-  system: "跟随系统",
-  light: "浅色",
-  dark: "深色",
-};
-
-function readThemePref(): ThemePref {
-  try {
-    const stored = localStorage.getItem(THEME_KEY);
-    if (stored === "light" || stored === "dark" || stored === "system") return stored;
-  } catch {
-    /* private mode: fall through to the default */
-  }
-  return "system";
-}
 
 function applyThemePref(pref: ThemePref): void {
   const dark =
@@ -222,25 +207,70 @@ function applyThemePref(pref: ThemePref): void {
   document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
 }
 
-/// Wire the three-state control: clicking cycles system → light → dark, and
-/// a system preference keeps tracking the OS until it is pinned.
-function initThemeToggle(): void {
-  const button = pick<HTMLButtonElement>("#theme-toggle");
-  let pref = readThemePref();
+/// Wire the appearance groups (W2): theme keeps its three-state preference
+/// and OS tracking; palette and density are two additional <html> attributes
+/// applied before paint by public/prepaint.js. All three persist locally and
+/// stay in sync across windows via the storage event.
+function initAppearance(): void {
+  const PALETTE_KEY = "warden-palette";
+  const DENSITY_KEY = "warden-density";
+  type PalettePref = "warm" | "slate";
+  type DensityPref = "comfortable" | "compact";
 
-  const sync = (): void => {
-    button.textContent = THEME_LABEL[pref];
-    button.setAttribute("aria-label", `颜色外观：${THEME_LABEL[pref]}，点击切换`);
-    applyThemePref(pref);
+  const readStored = <T extends string>(key: string, allowed: readonly T[], fallback: T): T => {
+    try {
+      const v = localStorage.getItem(key);
+      if (v && (allowed as readonly string[]).includes(v)) return v as T;
+    } catch {
+      /* private mode: fall through to the default */
+    }
+    return fallback;
+  };
+  const persist = (key: string, value: string): void => {
+    try { localStorage.setItem(key, value); } catch { /* private mode */ }
+  };
+  const syncSegmented = (group: HTMLElement, attr: string, selected: string): void => {
+    group.querySelectorAll<HTMLButtonElement>("[data-" + attr + "]").forEach(btn => {
+      btn.setAttribute("aria-pressed", String(btn.dataset[attr.replace(/-([a-z])/g, (_, c: string) => c.toUpperCase())] === selected));
+    });
   };
 
-  button.addEventListener("click", () => {
-    pref = pref === "system" ? "light" : pref === "light" ? "dark" : "system";
-    try {
-      localStorage.setItem(THEME_KEY, pref);
-    } catch {
-      /* private mode: the choice simply does not outlive the session */
-    }
+  const themeGroup = pick<HTMLElement>("#theme-options");
+  const paletteGroup = pick<HTMLElement>("#palette-options");
+  const densityGroup = pick<HTMLElement>("#density-options");
+
+  let theme = readStored(THEME_KEY, ["system", "light", "dark"] as const, "system");
+  let palette = readStored(PALETTE_KEY, ["warm", "slate"] as const, "warm");
+  let density = readStored(DENSITY_KEY, ["comfortable", "compact"] as const, "comfortable");
+
+  const sync = (): void => {
+    applyThemePref(theme);
+    syncSegmented(themeGroup, "theme-pref", theme);
+    document.documentElement.setAttribute("data-palette", palette);
+    syncSegmented(paletteGroup, "palette", palette);
+    document.documentElement.setAttribute("data-density", density);
+    syncSegmented(densityGroup, "density-pref", density);
+  };
+
+  themeGroup.addEventListener("click", (event) => {
+    const btn = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-theme-pref]");
+    if (!btn) return;
+    theme = btn.dataset.themePref as ThemePref;
+    persist(THEME_KEY, theme);
+    sync();
+  });
+  paletteGroup.addEventListener("click", (event) => {
+    const btn = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-palette]");
+    if (!btn) return;
+    palette = btn.dataset.palette as PalettePref;
+    persist(PALETTE_KEY, palette);
+    sync();
+  });
+  densityGroup.addEventListener("click", (event) => {
+    const btn = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-density-pref]");
+    if (!btn) return;
+    density = btn.dataset.densityPref as DensityPref;
+    persist(DENSITY_KEY, density);
     sync();
   });
 
@@ -249,11 +279,15 @@ function initThemeToggle(): void {
   window
     .matchMedia("(prefers-color-scheme: dark)")
     .addEventListener("change", () => {
-      if (pref === "system") applyThemePref(pref);
+      if (theme === "system") applyThemePref(theme);
     });
 
   window.addEventListener("storage", (event) => {
-    if (event.key === THEME_KEY) { pref = readThemePref(); sync(); }
+    if (event.key === THEME_KEY) theme = readStored(THEME_KEY, ["system", "light", "dark"] as const, "system");
+    else if (event.key === PALETTE_KEY) palette = readStored(PALETTE_KEY, ["warm", "slate"] as const, "warm");
+    else if (event.key === DENSITY_KEY) density = readStored(DENSITY_KEY, ["comfortable", "compact"] as const, "comfortable");
+    else return;
+    sync();
   });
   sync();
 }
@@ -999,7 +1033,7 @@ function renderSession(body: HTMLElement, panel: Panels["memory"]): void {
 }
 
 function main() {
-  initThemeToggle();
+  initAppearance();
   if (new URLSearchParams(location.search).get("surface") === "companion") {
     initCompanion();
     return;

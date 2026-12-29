@@ -13,6 +13,10 @@
       (pref === "system" &&
         window.matchMedia("(prefers-color-scheme: dark)").matches);
     if (dark) document.documentElement.setAttribute("data-theme", "dark");
+    var palette = localStorage.getItem("warden-palette");
+    if (palette === "slate") document.documentElement.setAttribute("data-palette", "slate");
+    var density = localStorage.getItem("warden-density");
+    if (density === "compact") document.documentElement.setAttribute("data-density", "compact");
   } catch (e) {
     /* Private mode: fall through to the light default. */
   }

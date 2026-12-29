@@ -1,22 +1,25 @@
 import { Channel } from "@tauri-apps/api/core";
 import { browserNote, desktop, errorText, invoke, openSheet, pick, poll } from "./ui";
+import { renderMarkdownInto } from "./markdown";
 import { COMPOSITION_GRACE_MS, contextEditable, draftAfterSend, outline, readIsStale, savedThreadLabel, sendBlocked, shouldAdoptThread, splitThinking } from "./chat-state";
 
 type Thread = { id: string; title: string; path: string | null; createdAt: string; updatedAt: string };
 type Message = { id: string; role: "user" | "assistant"; content: string; source: string; replyTo: string | null; createdAt: string; pending?: boolean; failed?: boolean };
 // A tool call belongs to one topic's reply; different threads can generate at
 // the same time, so this state cannot live in a shared closure.
-type ToolState = { name: string; done: boolean; ok?: boolean; error?: string; command?: string; output?: string; open?: boolean };
+type ToolState = { name: string; done: boolean; ok?: boolean; error?: string; command?: string; output?: string; arguments?: string; open?: boolean };
 type Topic = {
   key: string; thread: Thread | null; title: string; path: string | null;
   messages: Message[]; draft: string; busy: boolean; error: string; loaded: boolean;
   revision: number; scrollTop: number; pinned: boolean; readError: boolean;
   tool: ToolState | null;
+  startedAt?: number;
+  firstSignal?: boolean;
 };
 type Provider = { id: string; name: string; defaultModel: string | null; active: boolean };
 type Repo = { path: string; name: string; missing: boolean };
 type Model = { id: string; name: string | null };
-type ChatChunk = { delta: string; text: string; done: boolean; error: string | null; toolCall?: { name: string; done: boolean; ok?: boolean; error?: string; command?: string; output?: string } | null;
+type ChatChunk = { delta: string; text: string; done: boolean; error: string | null; toolCall?: { name: string; done: boolean; ok?: boolean; error?: string; command?: string; output?: string; arguments?: string } | null;
   approval?: { id: string; tool: string; command: string; kind: "command" | "knowledgeWrite"; arguments?: unknown; seconds: number } | null };
 
 export function initChat() {
@@ -43,6 +46,10 @@ export function initChat() {
   // One scope re-attach at a time: a second change while set_path is in flight
   // would race the read-back path and could leave the dropdown lying about it.
   let pathBusy = false;
+  // Ticks once a second while a turn is waiting for its first signal, so the
+  // chip shows a visible phase instead of a timeless "正在思考…". Never changes
+  // the transport's 60s / 180s timeout policy.
+  let stageTimer: ReturnType<typeof setInterval> | undefined;
   // One card at a time: the generation is blocked on this answer, so a second
   // card could not be acted on anyway. `approvalTimer` is what makes the
   // countdown visible instead of leaving a dead card on screen.
@@ -174,13 +181,33 @@ export function initChat() {
     status.title = active.thread ? "主题通过 Cinder 共享；可见时每 2.5 秒检查更新。" : "临时对话只在本窗口保留；不向模型发送历史，不会伪装成已保存。";
     pick<HTMLButtonElement>("#sync-retry").hidden = !desktop || (!active.readError && syncOnline);
     pick<HTMLElement>("#topic-title").textContent = active.title;
-    pick<HTMLElement>("#chat-error").textContent = active.error;
+    const errorEl = pick<HTMLElement>("#chat-error");
+    errorEl.textContent = active.error;
+    // A model/transport error gets a one-click way out: jump to the model
+    // picker instead of staring at the error and hunting for the dropdown.
+    let action = document.querySelector<HTMLButtonElement>("#chat-error-action");
+    if (!action) {
+      action = document.createElement("button");
+      action.id = "chat-error-action";
+      action.className = "chat-error__action";
+      action.type = "button";
+      action.textContent = "调整模型";
+      action.addEventListener("click", () => modelSelect.focus());
+      errorEl.after(action);
+    }
+    action.hidden = !active.error;
     const canSend = desktop && !active.busy && active.loaded && !active.readError && Boolean(input.value.trim()) && Boolean(providerSelect.value) && Boolean(modelSelect.value);
     send.disabled = !canSend;
     send.setAttribute("aria-label", active.busy ? "正在回复，请稍候" : "发送消息");
     pick<HTMLElement>("#chat-form").setAttribute("aria-busy", String(active.busy));
     contextSelect.disabled = !contextEditable({ busy: active.busy }) || pathBusy;
-    pick<HTMLElement>("#chat-chip").textContent = !desktop ? "预览模式" : active.busy ? "正在思考…" : !providerSelect.value ? "在设置中连接模型" : !modelSelect.value ? "请选择模型" : active.thread ? savedThreadLabel(active.path) : temporary(active) ? "临时单轮 · 退出 Warden 后不保留" : "发送后创建共享主题";
+    pick<HTMLElement>("#chat-chip").textContent = !desktop ? "预览模式" : active.busy ? busyChip(active) : !providerSelect.value ? "在设置中连接模型" : !modelSelect.value ? "请选择模型" : active.thread ? savedThreadLabel(active.path) : temporary(active) ? "临时单轮 · 退出 Warden 后不保留" : "发送后创建共享主题";
+    if (active.busy && !stageTimer) {
+      stageTimer = setInterval(() => { if (active === topics.get(active.key)) updateStatus(); }, 1000);
+    } else if (!active.busy && stageTimer) {
+      clearInterval(stageTimer);
+      stageTimer = undefined;
+    }
   }
 
   function render(): void {
@@ -223,20 +250,11 @@ export function initChat() {
       // then be lying about what happened. Fields are written with
       // textContent everywhere: command and output are untrusted.
       const toolHere = Boolean(tool) && message.role === "assistant" && lastMessage;
-      let tooling = "";
-      if (tool && toolHere) {
-        const what = tool.command ? `${tool.name}（${tool.command}）` : tool.name;
-        tooling = !tool.done ? ` · 调用 ${what}…`
-          : tool.ok === false ? ` · ${tool.name} 失败：${tool.error ?? "未知错误"}`
-          : ` · ✓ ${what} 已完成`;
-      }
-      const meta = `${label}${source}${tooling || (message.failed ? " · 未完成" : "")}`;
+      const meta = `${label}${source}${toolHere ? "" : message.failed ? " · 未完成" : ""}`;
       const metaEl = node.firstElementChild as HTMLElement;
       if (metaEl.textContent !== meta) metaEl.textContent = meta;
-      // Plain text is deliberate: model output, titles, paths and sources are
-      // untrusted. Never interpolate them into markup, selectors, or URLs.
       const textEl = node.lastElementChild as HTMLElement;
-      renderMessageText(textEl, message.content);
+      renderMessageText(textEl, message.content, message.role === "assistant");
       renderToolPanel(node, textEl, toolHere ? tool : null);
     }
     pick<HTMLElement>("#chat-loading").hidden = active.loaded || !active.thread;
@@ -246,18 +264,13 @@ export function initChat() {
     updateStatus();
   }
 
-  /// Draws (or removes) the collapsible output panel under one assistant
-  /// message.
-  ///
-  /// Only local commands have `output`: an MCP answer is already the reply
-  /// text, and expanding it twice would show the same prose in two places.
-  /// The panel is rebuilt only when its content changed, so a render pass
-  /// that fires during streaming does not fight the user's open/closed
-  /// state — `tool.open` is the single owner of that bit.
+  /// Draws the collapsible process row for one tool call: a status chip, the
+  /// tool name and the one argument that names what it looked at (full argv
+  /// for a local command, or the model's raw argument JSON when supplied).
+  /// Expanding shows the literal result or error — never a re-run.
   function renderToolPanel(node: HTMLElement, textEl: HTMLElement, tool: ToolState | null): void {
     const existing = node.querySelector<HTMLDetailsElement>(".tool-panel");
-    const output = tool?.done ? tool.output : undefined;
-    if (!tool || output === undefined) {
+    if (!tool) {
       existing?.remove();
       return;
     }
@@ -267,12 +280,14 @@ export function initChat() {
       panel.className = "tool-panel";
       const summary = document.createElement("summary");
       summary.className = "tool-panel__summary";
+      const chip = document.createElement("span");
+      chip.className = "tool-panel__chip";
       const label = document.createElement("span");
       label.className = "tool-panel__label";
       const body = document.createElement("pre");
       body.className = "tool-panel__body";
       panel.append(summary, body);
-      summary.append(label);
+      summary.append(chip, label);
       // Insert after the message text so it reads as part of the reply, not
       // as something the next message owns.
       textEl.after(panel);
@@ -280,16 +295,36 @@ export function initChat() {
         if (tool) tool.open = panel!.open;
       });
     }
+    const chip = panel.querySelector<HTMLElement>(".tool-panel__chip")!;
     const label = panel.querySelector<HTMLElement>(".tool-panel__label")!;
     const body = panel.querySelector<HTMLElement>(".tool-panel__body")!;
-    const text = output.length > 0 ? output : "（没有输出）";
-    if (body.textContent !== text) body.textContent = text;
-    const summaryText = `输出 · ${outline(text)}`;
+    const failed = tool.done && tool.ok === false;
+    const chipText = !tool.done ? "调用中…" : failed ? "失败" : "已完成";
+    if (chip.textContent !== chipText) chip.textContent = chipText;
+    const summaryArg = tool.command || tool.arguments || "";
+    const summaryText = summaryArg ? `${tool.name} · ${outline(summaryArg)}` : tool.name;
     if (label.textContent !== summaryText) label.textContent = summaryText;
-    // Restore the user's choice after a re-render (the DOM node persists, but
-    // this keeps the flag authoritative if a future render recreates it).
+    const detail = failed
+      ? (tool.error || tool.output || "（没有错误详情）")
+      : tool.done && tool.output
+        ? tool.output
+        : summaryArg;
+    const text = detail && detail.length > 0 ? detail : "（没有输出）";
+    if (body.textContent !== text) body.textContent = text;
     if (panel.open !== Boolean(tool.open)) panel.open = Boolean(tool.open);
-    panel.dataset.ok = String(tool.ok !== false);
+    panel.dataset.state = !tool.done ? "running" : failed ? "error" : "done";
+  }
+
+  /// The chip's phase while a turn is in flight. Before any delta or tool
+  /// signal arrives, the wait is broken into visible stages with an escape
+  /// hatch once it turns slow; once content starts, the answer itself is proof
+  /// of progress.
+  function busyChip(topic: Topic): string {
+    if (topic.firstSignal) return "正在生成…";
+    const elapsed = Math.floor((Date.now() - (topic.startedAt ?? Date.now())) / 1000);
+    if (elapsed >= 20) return "响应偏慢 · 可停止或切换模型";
+    if (elapsed >= 3) return "等待模型响应…";
+    return "检索上下文…";
   }
 
   function renderTopics(): void {
@@ -474,6 +509,8 @@ export function initChat() {
     topic.draft = draft;
     topic.revision += 1;
     topic.tool = null;
+    topic.startedAt = Date.now();
+    topic.firstSignal = false;
     updateStatus();
     renderTopics();
     const messageId = crypto.randomUUID();
@@ -504,7 +541,9 @@ export function initChat() {
         if (!accepting || streamDone) return;
         if (typeof chunk.text === "string") answer.content = chunk.text;
         else answer.content += chunk.delta || "";
+        if (chunk.delta || chunk.text) topic.firstSignal = true;
         if (chunk.toolCall) {
+          topic.firstSignal = true;
           topic.tool = {
             name: chunk.toolCall.name,
             done: chunk.toolCall.done,
@@ -512,6 +551,7 @@ export function initChat() {
             error: chunk.toolCall.error,
             command: chunk.toolCall.command,
             output: chunk.toolCall.output,
+            arguments: chunk.toolCall.arguments,
             // A re-render must not close a panel the user opened: the open
             // flag lives on the topic's tool state, which survives renders.
             open: topic.tool?.open ?? false,
@@ -562,6 +602,7 @@ export function initChat() {
       // error, a cancel, or a timeout.
       closeApproval();
       topic.busy = false;
+      topic.firstSignal = false;
       topic.revision += 1;
       if (active === topic) render();
       renderTopics();
@@ -733,17 +774,18 @@ export function initChat() {
 /// The markup is rebuilt only when the raw text changed (a streaming reply
 /// costs a rebuild per chunk; a settled thread costs none), and an open
 /// disclosure stays open across those rebuilds.
-function renderMessageText(el: HTMLElement, content: string): void {
+function renderMessageText(el: HTMLElement, content: string, markdown: boolean): void {
   const raw = content ?? "";
   if (el.dataset.raw === raw) return;
   el.dataset.raw = raw;
   const wasOpen = el.querySelector("details")?.open ?? false;
   const { thoughts, body } = splitThinking(raw);
   if (!thoughts.length) {
-    el.textContent = body;
+    if (markdown) renderMarkdownInto(el, body);
+    else el.textContent = body;
     return;
   }
-  el.textContent = "";
+  el.replaceChildren();
   const details = document.createElement("details");
   details.className = "chat__msg__think";
   details.open = wasOpen;
@@ -757,6 +799,7 @@ function renderMessageText(el: HTMLElement, content: string): void {
     details.append(part);
   }
   const answer = document.createElement("div");
-  answer.textContent = body;
+  if (markdown) renderMarkdownInto(answer, body);
+  else answer.textContent = body;
   el.append(details, answer);
 }

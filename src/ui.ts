@@ -115,7 +115,12 @@ export function initSheets(): void {
 }
 
 export function openSheet(id: string): void {
-  pick<HTMLDialogElement>(id).dispatchEvent(new Event("warden:open"));
+  const dialog = pick<HTMLDialogElement>(id);
+  // 派发 warden:open 给 initSheets 的监听器（保存焦点等），同时直接调用
+  // showModal 兜底：弹窗不再依赖监听器是否成功注册，避免静默失效。
+  // 监听器内部的 `if (!dialog.open)` 守卫保证重复调用无副作用。
+  dialog.dispatchEvent(new Event("warden:open"));
+  if (!dialog.open) dialog.showModal();
 }
 
 // Recursive scheduling: at most one request per poller is in flight. A

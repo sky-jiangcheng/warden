@@ -47,15 +47,9 @@ const PARTS = [
   "pet__eyes--smile",
   "pet__eye-smile",
   "pet__mouth--o",
-  "pet__drool",
-  "pet__drool-strand",
-  "pet__drool-bead",
-  "pet__eyes--closed",
-  "pet__lid",
-  "pet__antenna",
-  "pet__bulb",
-  "pet__arm",
   "pet__think",
+  "pet__status",
+  "pet__arm",
   "pet__halo",
   "pet__shadow",
 ];
@@ -79,12 +73,14 @@ describe("desk pet markup ↔ stylesheet agreement", () => {
     }
   });
 
-  it("the retired bitmap cat leaves no rules behind", async () => {
+  it("the robot stays awake — no sleep, antenna or snot left behind", async () => {
+    const html = await read("index.html");
     const css = await read("src/styles.css");
-    // These class names belonged to the two-layer cat. A leftover rule is
-    // dead weight at best and, if it ever matches, a wrong face at worst.
-    for (const dead of ["pet__frame", "pet__body-frame", "pet__layer"]) {
-      expect(css, `${dead} belongs to the removed cat`).not.toContain(dead);
+    const companion = await read("src/companion.ts");
+    for (const dead of ["sleeping", "sleepy", "pet__snot", "pet__antenna", "pet__bulb", "pet__eyes--closed"]) {
+      expect(html, `${dead} must not appear in the pet markup`).not.toContain(dead);
+      expect(css, `${dead} must not appear in the stylesheet`).not.toContain(dead);
+      expect(companion, `${dead} must not appear in the companion logic`).not.toContain(dead);
     }
   });
 

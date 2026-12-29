@@ -16,7 +16,7 @@ import { desktop, invoke, pick, poll } from "./ui";
 /// pet's CSS keys off its own copy), so CSS owns every animation; this file
 /// only decides WHEN. The gaze lives on `data-look` and in the `--look-x` /
 /// `--look-y` custom properties. Idle motion is CSS loops; the timers here
-/// are the blink cycle, the nap countdown and the reaction bubbles.
+/// are the blink cycle and the reaction bubbles. A robot does not sleep.
 type Mood =
   | "idle"
   | "curious"
@@ -24,25 +24,21 @@ type Mood =
   | "dragging"
   | "thinking"
   | "error"
-  | "sleeping"
   | "surprised";
 
-/// The gaze states. The bot's eyes are vector shapes, so "upleft" and friends
-/// are no longer separate pictures — they are the same two ellipses nudged by
-/// --look-x / --look-y, plus the two states CSS cannot derive from a pointer
-/// position: a blink and the closed-eye nap.
+/// The gaze states. The robot's eyes are vector shapes, so "upleft" and
+/// friends are no longer separate pictures — they are the same two ellipses
+/// nudged by --look-x / --look-y, plus the blink overlay.
 type Look =
   | "neutral"
   | "upleft"
   | "upright"
   | "downleft"
   | "downright"
-  | "blink"
-  | "sleepy";
+  | "blink";
 
-/// What the pet says when something happens. Sleeping is deliberately absent:
-/// a napping pet has nothing to say, and a bubble would break the pose.
-const REACTIONS: Record<Exclude<Mood, "idle" | "thinking" | "sleeping">, string> = {
+/// What the pet says when something happens. Idle and thinking are silent.
+const REACTIONS: Record<Exclude<Mood, "idle" | "thinking">, string> = {
   curious: "……有事？",
   happy: "哼，就一下。",
   dragging: "放、放我下来！",
@@ -96,12 +92,6 @@ const POINTER_POLL_MS = 50;
 const BLINK_INTERVAL_MS = 3400;
 const BLINK_DURATION_MS = 130;
 
-/// The nap is the resting state, not a timeout. The pet opens its eyes
-/// asleep, wakes on any interaction, and drops back after this long without
-/// one. It used to sulk here instead — a shut eye plus "不理你了" — and that
-/// read as the default face, which the user rejected: a pet left alone should
-/// look asleep, not offended.
-const SLEEP_AFTER_MS = 6000;
 
 export function initCompanion(): void {
   const surface = pick<HTMLElement>("#companion-surface");
@@ -111,11 +101,12 @@ export function initCompanion(): void {
 
   let opening = false;
   let dragging = false;
+  /// Whether the last press moved the window. Reset by the next press, so the
+  /// click that ends a drag is swallowed and the click that IS a click is not.
+  let dragMoved = false;
   let thinking = false;
-  let napping = true;
   let bubbleTimer: ReturnType<typeof setTimeout> | undefined;
   let moodTimer: ReturnType<typeof setTimeout> | undefined;
-  let napTimer: ReturnType<typeof setTimeout> | undefined;
 
   /// The gaze direction the bot returns to after a blink. "blink" itself is
   /// never stored here: it is an overlay on the gaze, not a gaze.
@@ -139,7 +130,7 @@ export function initCompanion(): void {
     if (moodTimer) clearTimeout(moodTimer);
     if (ms > 0) {
       moodTimer = setTimeout(() => {
-        if (!dragging && !napping) {
+        if (!dragging) {
           surface.dataset.mood = "idle";
           pet.dataset.mood = "idle";
         }
@@ -226,7 +217,6 @@ export function initCompanion(): void {
       return;
     }
     opening = true;
-    wake();
     setMood("happy", 900);
     say(REACTIONS.happy);
     try {
@@ -235,7 +225,7 @@ export function initCompanion(): void {
       fail();
     } finally {
       opening = false;
-      restSoon();
+      setMood("idle");
     }
   }
 
@@ -247,9 +237,7 @@ export function initCompanion(): void {
   // pointer between blinks.
   function scheduleBlink(): void {
     setTimeout(() => {
-      // A sleeping pet does not blink: the shut eye is already its face, and
-      // swapping in the blink frame would only flash the lids.
-      if (napping) { scheduleBlink(); return; }
+      // A robot always watches; blinking never pauses.
       blinking = true;
       pet.dataset.look = "blink";
       setTimeout(() => {
@@ -260,48 +248,11 @@ export function initCompanion(): void {
     }, BLINK_INTERVAL_MS + Math.random() * 1800);
   }
 
-  // ---- the nap ---------------------------------------------------------
-  //
-  // The nap is the resting state, not a punishment: the pet boots asleep, any
-  // interaction wakes it — hover, click, drag, a generation starting — and it
-  // drops back once that interaction is over. The eyes shut, the float slows
-  // and one drool bead shows at the corner. Nothing is said on the way down: a
-  // sleeping pet has no line, and a bubble would break the pose.
-  function sleep(): void {
-    if (napTimer) clearTimeout(napTimer);
-    napping = true;
-    blinking = false;
-    setTarget(0, 0);
-    setMood("sleeping");
-    applyLook("sleepy");
-  }
-
-  /// Wakes the pet and cancels the countdown. The caller picks the mood it
-  /// wakes into — curious on hover, happy on click, thinking on a run — and
-  /// calls `restSoon` when that beat is over, so the pet returns to the nap
-  /// instead of staring at the desktop.
-  function wake(): void {
-    if (napTimer) clearTimeout(napTimer);
-    if (napping) {
-      napping = false;
-      if (look === "sleepy") applyLook("neutral");
-      setMood("idle");
-    }
-  }
-
-  function restSoon(ms = SLEEP_AFTER_MS): void {
-    if (napTimer) clearTimeout(napTimer);
-    napTimer = setTimeout(() => {
-      if (dragging || opening || thinking || document.hidden) return;
-      sleep();
-    }, ms);
-  }
-
   /// The pointer poll. It reads the OS cursor position and works out where
   /// the pointer is relative to the pet. `poll` owns the cadence: it pauses
   /// while the window is hidden and never overlaps two reads.
   async function readPointer(): Promise<void> {
-    if (dragging || napping) return;
+    if (dragging) return;
     const state = await invoke<PointerState>("companion_pointer");
     const scale = state.scaleFactor || 1;
     // The pet sits at the bottom of the window, under the bubble: its centre
@@ -322,8 +273,15 @@ export function initCompanion(): void {
   }
 
   // The mark itself is the conversation entry. Dragging starts from the same
-  // element, so a drag must not be mistaken for a click.
-  mark.addEventListener("click", () => { if (!dragging) void showChat(); });
+  // element, so a drag must not be mistaken for a click — and a click must not
+  // be mistaken for a drag. The browser fires `click` on mouse-up whatever
+  // happened in between, so the judge is the drag itself: `window_drag`
+  // resolves at button-up with "did the window travel?". A press that ends
+  // where it started is the click. On platforms where the OS owns the drag
+  // there is no measured answer (`null`) and the click below decides.
+  mark.addEventListener("click", () => {
+    if (!dragging && !dragMoved) void showChat();
+  });
   mark.addEventListener("keydown", (event) => {
     if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();
@@ -332,7 +290,6 @@ export function initCompanion(): void {
   });
   mark.addEventListener("pointerenter", () => {
     if (!dragging) {
-      wake();
       setMood("curious");
       say(REACTIONS.curious);
     }
@@ -340,49 +297,48 @@ export function initCompanion(): void {
   mark.addEventListener("pointerleave", () => {
     if (dragging) return;
     setMood("idle");
-    restSoon();
   });
 
   mark.addEventListener("pointerdown", (event) => {
     if (event.button !== 0 || !desktop || dragging) return;
     event.preventDefault();
     dragging = true;
+    dragMoved = false;
     lastDistance = Infinity;
     setTarget(0, 0);
-    wake();
     setMood("dragging");
     say(REACTIONS.dragging);
-    void invoke("window_drag").catch(() => { fail(); }).finally(() => {
-      dragging = false;
-      setMood("idle");
-      restSoon();
-    });
+    void invoke<boolean | null>("window_drag")
+      .then((moved) => {
+        // macOS answers at button-up; the browser's own `click` for the same
+        // gesture has already been dispatched by then, while `dragging` was
+        // still true — so a press that did not move the pet opens the chat
+        // here. `showChat` ignores the second call if the click got there
+        // first.
+        if (moved === false) void showChat();
+        dragMoved = moved === true;
+      })
+      .catch(() => { fail(); })
+      .finally(() => {
+        dragging = false;
+        setMood("idle");
+      });
   });
 
   // The chat window publishes its generation state; the pet shows it even
   // when the chat overlay is hidden (e.g. a long answer running while the
-  // user clicked away). A working pet is not an ignored pet: the sulk
-  // countdown restarts on both edges.
+  // user clicked away). A working robot stays alert through the whole run.
   void listen<boolean>("warden:thinking", (event) => {
     thinking = event.payload;
-    if (thinking) wake();
     setMood(thinking ? "thinking" : "idle");
-    if (!thinking) restSoon();
   }).catch(() => { /* plain browser: no backend events */ });
 
   scheduleBlink();
-  // The resting face is the nap: it opens its eyes asleep and wakes on the
-  // first sign of interest, so a pet nobody is looking at never stares.
-  sleep();
   const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   if (desktop && !reducedMotion) {
     poll(readPointer, POINTER_POLL_MS);
     document.addEventListener("visibilitychange", () => {
-      if (!document.hidden) {
-        lastDistance = Infinity;
-        wake();
-        restSoon();
-      }
+      if (!document.hidden) lastDistance = Infinity;
     });
   }
 }
