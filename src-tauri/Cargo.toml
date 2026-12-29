@@ -1,6 +1,6 @@
 [package]
 name = "repotory-agent"
-version = "0.4.0"
+version = "0.5.0"
 description = "A local copilot that reads the Cinder memory layer"
 authors = ["sky-jiangcheng"]
 edition = "2024"
@@ -22,6 +22,15 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# The companion window drags itself: it follows the cursor by hand instead of
+# asking AppKit to run a drag loop (see `window_drag` in `lib.rs` for why), and
+# `+[NSEvent pressedMouseButtons]` is the only way to learn that the button has
+# come up — a hand-rolled drag has no event to wait for. It is a class property,
+# so it needs no accessibility permission and no event tap. The crate is already
+# in the tree through tao; naming it here only makes the use explicit.
+objc2-app-kit = { version = "0.3", features = ["NSEvent"] }
 
 [target.'cfg(unix)'.dependencies]
 # killpg: a timed-out command must take its WHOLE process group down. Killing

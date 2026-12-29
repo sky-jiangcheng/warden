@@ -390,13 +390,18 @@ mod tests {
         assert!(app.get_webview_window("companion").is_some());
         show_surface(app.handle(), "main", false).unwrap();
         assert!(show_surface(app.handle(), "untrusted", false).is_err());
-        crate::window_drag(main).unwrap();
-        crate::window_drag(companion).unwrap();
+        // The drag itself needs a window server — MockRuntime has no cursor to
+        // follow and reports the button up at once, so the gesture ends on the
+        // first tick. What is checked here is the gate in front of it: our two
+        // surfaces get through, a foreign one is refused before anything moves.
+        tauri::async_runtime::block_on(crate::window_drag(main)).unwrap();
+        tauri::async_runtime::block_on(crate::window_drag(companion)).unwrap();
         let other =
             tauri::WebviewWindowBuilder::new(&app, "untrusted", tauri::WebviewUrl::default())
                 .build()
                 .unwrap();
-        assert!(crate::window_drag(other).is_err());
+        let refused = tauri::async_runtime::block_on(crate::window_drag(other)).unwrap_err();
+        assert!(refused.message.contains("only Warden's main and companion"));
         // MockRuntime doesn't implement visibility changes; this tests the
         // hide path and retained handles, not actual OS rendering.
     }

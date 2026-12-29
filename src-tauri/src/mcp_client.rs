@@ -57,6 +57,18 @@ pub const PROTOCOL_VERSION: &str = "2024-11-05";
 /// leave the request pending forever and the first screen spinning.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 
+/// How long `repotory_ask` gets, instead of the generic budget above.
+///
+/// That tool is the one whose answer is a MODEL's: Cinder bounds its own ask at
+/// five minutes, and the IDE clients give it 180 s. Holding it to the 60 s the
+/// local database tools answer in turned every slow-but-legitimate answer into a
+/// client-side timeout — the reply arrived after the client had given up, which
+/// reads to the user as "the memory layer is broken".
+///
+/// One name, not a list: a per-tool budget is a property of the call, and this
+/// is the only call whose cost is a model generation rather than a query.
+const ASK_TIMEOUT: Duration = Duration::from_secs(180);
+
 /// How long the handshake gets. It is one round trip against a local process;
 /// anything slower than this means the server is not coming up.
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
@@ -519,9 +531,10 @@ impl McpClient {
         arguments: serde_json::Value,
     ) -> Result<String, McpError> {
         let result = self
-            .request(
+            .request_with_timeout(
                 "tools/call",
                 serde_json::json!({ "name": name, "arguments": arguments }),
+                tool_timeout(name),
             )
             .await?;
         if result
@@ -670,6 +683,19 @@ impl Drop for McpClient {
 }
 
 /// The tool list out of a `tools/list` answer.
+/// The budget for one `tools/call`, chosen by what the tool costs.
+///
+/// A lookup reads the local database; `repotory_ask` runs a model. The same
+/// 60 s for both is what made a slow answer indistinguishable from a dead
+/// server.
+fn tool_timeout(name: &str) -> Duration {
+    if name == "repotory_ask" {
+        ASK_TIMEOUT
+    } else {
+        REQUEST_TIMEOUT
+    }
+}
+
 fn parse_tools(result: &serde_json::Value) -> Result<Vec<ToolInfo>, McpError> {
     let tools = result
         .get("tools")
@@ -1105,5 +1131,15 @@ mod tests {
 
         let other = serde_json::json!({ "unexpected": 1 });
         assert_eq!(extract_text(&other), other.to_string());
+    }
+
+    /// The ask is the only call whose answer is a model's, so it is the only
+    /// one that gets the longer budget. Everything else keeps the tight bound
+    /// that turns a wedged server into a fast error.
+    #[test]
+    fn the_ask_call_gets_the_model_budget_not_the_query_one() {
+        assert_eq!(tool_timeout("repotory_ask"), ASK_TIMEOUT);
+        assert_eq!(tool_timeout("repotory_notes_search"), REQUEST_TIMEOUT);
+        assert!(ASK_TIMEOUT > REQUEST_TIMEOUT);
     }
 }

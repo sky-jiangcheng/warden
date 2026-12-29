@@ -192,6 +192,19 @@ impl ChatMessage {
         }
     }
 
+    /// A plain assistant turn with no tool calls: the grounding gate's
+    /// correction round echoes the preamble it is correcting, so the
+    /// message array keeps a valid role alternation (a user instruction
+    /// after a user question is rejected by strict providers).
+    pub fn assistant(content: impl Into<String>) -> Self {
+        Self {
+            role: "assistant".to_string(),
+            content: content.into(),
+            tool_call_id: None,
+            tool_calls: None,
+        }
+    }
+
     /// The result of one executed tool call.
     pub fn tool_result(call_id: impl Into<String>, content: impl Into<String>) -> Self {
         Self {

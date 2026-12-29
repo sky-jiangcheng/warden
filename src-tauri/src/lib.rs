@@ -847,15 +847,110 @@ fn companion_hide<R: tauri::Runtime>(app: tauri::AppHandle<R>) -> Result<(), err
     )
 }
 
+/// How often the drag re-reads the pointer. Reading it is a round trip through
+/// the event loop, so the tick is a real cost: 8 ms keeps the movement
+/// continuous without queueing window moves faster than they are applied.
+#[cfg(target_os = "macos")]
+const DRAG_TICK: std::time::Duration = std::time::Duration::from_millis(8);
+
+/// A drag that never sees its mouse-up must not pin a thread for the life of
+/// the process. 8 ms ticks, so this is about half a minute of holding still.
+#[cfg(target_os = "macos")]
+const DRAG_LIMIT_TICKS: u32 = 3_600;
+
+/// Move the window the pointer is dragging, and answer whether it moved far
+/// enough to have been a drag rather than a click.
+///
+/// On macOS this does NOT go through `start_dragging`. That hands the work to
+/// AppKit's `performWindowDragWithEvent:`, which only means anything while a
+/// mouse-down is being dispatched — and the pointerdown that asks for the drag
+/// arrives one IPC hop later, when `NSApp.currentEvent` is the app-level
+/// wake-up event rather than the click. tao synthesises an event from it, the
+/// drag it starts goes nowhere, and nothing reports a failure, so the window
+/// simply sits under the cursor. Following the cursor here needs no AppKit
+/// event and no window focus: the offset between pointer and window corner is
+/// captured once, then re-applied every tick until the button comes up.
+///
+/// The command returns when the drag is over, not when it starts — the answer
+/// arrives at mouse-up, which is where the caller decides between "that was a
+/// drag" and "that was a click". `None` means the question does not apply:
+/// on other platforms the OS owns the gesture from press to release.
 #[tauri::command]
-fn window_drag<R: tauri::Runtime>(window: tauri::WebviewWindow<R>) -> Result<(), errors::ApiError> {
+async fn window_drag<R: tauri::Runtime>(
+    window: tauri::WebviewWindow<R>,
+) -> Result<Option<bool>, errors::ApiError> {
     tray::check_surface(window.label())?;
-    errors::boundary(
-        "window_drag",
-        window.start_dragging().map_err(errors::ApiError::from),
-        None,
-        None,
-    )
+    #[cfg(target_os = "macos")]
+    let dragged = match drag_offset(&window) {
+        Ok(offset) => {
+            eprintln!("[window] drag start at offset {offset:?}");
+            tauri::async_runtime::spawn_blocking(move || follow_cursor(&window, offset))
+                .await
+                .map(Some)
+                .map_err(|e| errors::ApiError::from(format!("the drag task failed: {e}")))
+        }
+        Err(error) => Err(error),
+    };
+    #[cfg(not(target_os = "macos"))]
+    let dragged = window
+        .start_dragging()
+        .map(|()| None)
+        .map_err(errors::ApiError::from);
+    errors::boundary("window_drag", dragged, None, None)
+}
+
+/// Where the pointer sits inside the window, in physical pixels — the corner
+/// the hand has hold of. Keeping it fixed is what makes the window follow the
+/// pointer instead of jumping to it on the first tick.
+#[cfg(target_os = "macos")]
+fn drag_offset<R: tauri::Runtime>(
+    window: &tauri::WebviewWindow<R>,
+) -> Result<(f64, f64), errors::ApiError> {
+    let cursor = window.cursor_position().map_err(|e| {
+        errors::ApiError::from(format!("the cursor position could not be read: {e}"))
+    })?;
+    let origin = window.outer_position().map_err(|e| {
+        errors::ApiError::from(format!("the window position could not be read: {e}"))
+    })?;
+    Ok((cursor.x - origin.x as f64, cursor.y - origin.y as f64))
+}
+
+/// Follow the pointer until the left button comes up, and report whether the
+/// window actually travelled. A press that ends where it began is a click, and
+/// the caller must not treat it as a drag.
+///
+/// A failed read is skipped rather than fatal: a drag that misses one frame is
+/// still a drag, a drag that aborts on a transient error is a window stuck
+/// under the cursor with the button down.
+#[cfg(target_os = "macos")]
+fn follow_cursor<R: tauri::Runtime>(
+    window: &tauri::WebviewWindow<R>,
+    (dx, dy): (f64, f64),
+) -> bool {
+    // 4 points, the distance macOS itself uses to tell a drag from a click,
+    // in the physical pixels `set_position` works in.
+    let slop = (window.scale_factor().unwrap_or(1.0) * 4.0) as i32;
+    let mut first = None;
+    let mut last = (0, 0);
+    for _ in 0..DRAG_LIMIT_TICKS {
+        if objc2_app_kit::NSEvent::pressedMouseButtons() & 1 == 0 {
+            break;
+        }
+        if let Ok(cursor) = window.cursor_position() {
+            let target = (
+                (cursor.x - dx).round() as i32,
+                (cursor.y - dy).round() as i32,
+            );
+            first.get_or_insert(target);
+            last = target;
+            let _ = window.set_position(tauri::PhysicalPosition::new(target.0, target.1));
+        }
+        std::thread::sleep(DRAG_TICK);
+    }
+    match first {
+        Some(start) => (last.0 - start.0).abs().max((last.1 - start.1).abs()) > slop,
+        None => false,
+    }
 }
 
 /// Where the pointer is on the screen, in physical pixels, together with the

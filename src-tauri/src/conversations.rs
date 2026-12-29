@@ -17,6 +17,12 @@ use crate::providers::ProviderStore;
 
 // Capability bindings, not a substitute for the server's tools/list.
 const CHAT_TOOL: &str = "repotory_chat";
+// The evidence-backed ask: Cinder retrieves, then answers WITH the sources it
+// used. Offered to the model because product.md's memory-layer contract names
+// it for the agent, and because a synthesised answer with citations is not
+// something the retrieval tools can produce on their own (they return records;
+// the model here would have to compose from raw snippets).
+const ASK_TOOL: &str = "repotory_ask";
 // Warden's OWN write binding — deliberately outside MODEL_TOOLS. The reply
 // path writes this checkpoint itself, so the model can never drive it (the
 // double-write rule that keeps repotory_chat off the model face applies the
@@ -27,6 +33,13 @@ const HANDOFF_TOOL: &str = "repotory_handoff";
 const MAX_INPUT_CHARS: usize = 12_000;
 const CONTEXT_CHARS: usize = 24_000;
 const CONTEXT_MESSAGES: usize = 32;
+/// How many earlier exchanges ride along with one `repotory_ask` call.
+///
+/// Eight is Cinder's own ceiling (`service.askHistoryMaxTurns`): it clips
+/// anything longer, so sending more would only cost bytes on the wire. It is a
+/// prompt budget too — every turn adds a whole answer the ask model must read
+/// before it can answer the new question.
+const ASK_HISTORY_TURNS: usize = 8;
 // The memory briefing is prepended to EVERY scoped conversation, so it pays
 // its token rent on every request. `repotory_context` leads with the latest
 // handoff and then walks an older timeline — the head is what says what the
@@ -57,6 +70,7 @@ pub(crate) const MODEL_TOOLS: &[&str] = &[
     "repotory_notes_duplicates",
     "repotory_wiki_search",
     "repotory_wiki_read",
+    ASK_TOOL,
 ];
 
 // Phase 6 open question 7: the three long-knowledge writes. They are offered
@@ -154,7 +168,18 @@ fn system_prompt(
         "You are Warden, a local copilot. Cinder, the memory layer, offers \
          read-only tools: use them for repository facts (metrics, notes, \
          wiki, project stats) instead of guessing. Report what a tool \
-         returned; when it returns nothing, say so — never invent numbers. \
+         returned; when it returns nothing, say so — and never invent a \
+         number, a name, a list or any fact a tool did not return this \
+         turn (repository names, contributors, versions, star counts, \
+         dates). A fact that only the briefing or a cached metric carries \
+         is background: label it as such with its freshness — a stale \
+         metric or an unscanned project means \"no data\", never \"zero \
+         activity\" — and never present it as a live reading. \
+         One of them answers rather than lists: repotory_ask retrieves and \
+         replies in words WITH the sources it used, at the cost of a second \
+         model call — use it when the user wants an explained answer about \
+         what Cinder remembers, and keep the record tools (and the local git \
+         tools) for lookups and measurements. \
          Answer in the user's language.\n\
          \n\
          You also have Warden's own local read-only tools, which need no \
@@ -191,7 +216,8 @@ fn system_prompt(
              repotory_context briefing: previous sessions' handoffs, notes \
              and approved pages). Use it as background; prefer it over \
              guessing, and call a tool when you need something fresher than \
-             this briefing:\n",
+             this briefing. When you quote a list, a number or a name from \
+             it, say the briefing is the source and how old it is:\n",
         );
         prompt.push_str(memory.trim_end());
     }
@@ -261,8 +287,20 @@ async fn route_tool(
     name: &str,
     arguments: Value,
     scope: Option<&GenerationScope>,
+    ask_history: &[Value],
     mut ask: impl FnMut(&crate::provider_commands::ApprovalRequest),
 ) -> Routed {
+    // The ask sub-agent is a SEPARATE model call: it does not see this
+    // conversation. The model here has the whole thread, so a follow-up
+    // ("and staging?") becomes an argument with nothing to attach itself to —
+    // Cinder would retrieve against those words alone and find nothing. The
+    // tail of the conversation goes along, computed by the client for the same
+    // reason the IDE panels compute it: the conversation is the caller's.
+    let arguments = if name == ASK_TOOL {
+        with_ask_history(arguments, ask_history)
+    } else {
+        arguments
+    };
     if crate::exec::is_local(name) {
         let Some(scope) = scope else {
             // The local face was never offered without a repository (the
@@ -495,6 +533,53 @@ async fn route_tool(
         };
     }
     Routed::refused(format!("tool {name} is not available to the model"))
+}
+
+/// The earlier exchanges of this generation, in the shape `repotory_ask` takes.
+///
+/// Only COMPLETE pairs: Cinder renders each one as a user/assistant turn before
+/// the new question, and a lone question would be two user messages in a row —
+/// which some providers reject outright. The last message of `messages` is the
+/// question being asked now, so it is not part of its own history. The tail is
+/// taken rather than the head: the recent turns are what a follow-up refers to.
+fn earlier_exchanges(messages: &[ChatMessage]) -> Vec<Value> {
+    let mut pairs: Vec<Value> = Vec::new();
+    let mut i = 0;
+    while i + 1 < messages.len() {
+        let (question, answer) = (&messages[i], &messages[i + 1]);
+        let q = question.content.trim();
+        let a = answer.content.trim();
+        if question.role == "user" && answer.role == "assistant" && !q.is_empty() && !a.is_empty() {
+            pairs.push(json!({ "question": q, "answer": a }));
+            i += 2;
+        } else {
+            i += 1;
+        }
+    }
+    if pairs.len() > ASK_HISTORY_TURNS {
+        pairs.drain(..pairs.len() - ASK_HISTORY_TURNS);
+    }
+    pairs
+}
+
+/// Adds the conversation's tail to a `repotory_ask` call.
+///
+/// The model's own `history` wins when it sent one: it read the conversation,
+/// this client only sees the same messages. Nothing is added when there is no
+/// earlier exchange — an empty array would tell the tool "this continues
+/// something" and then send nothing.
+fn with_ask_history(mut arguments: Value, history: &[Value]) -> Value {
+    if history.is_empty() {
+        return arguments;
+    }
+    let Some(fields) = arguments.as_object_mut() else {
+        return arguments;
+    };
+    if fields.contains_key("history") {
+        return arguments;
+    }
+    fields.insert("history".to_string(), Value::Array(history.to_vec()));
+    arguments
 }
 
 /// A card id that names what it is: repository, tool and the exact command,
@@ -1332,6 +1417,7 @@ async fn send_inner(
             tools,
             scope,
             thread_path,
+            ask_history,
         } => {
             let turn = TurnScope { scope, thread_path };
             // Record the attempt before the first network await. If its task is
@@ -1346,7 +1432,9 @@ async fn send_inner(
                     model: &model,
                     tools: &tools,
                     turn: &turn,
+                    ask_history: &ask_history,
                     cancel,
+                    question: &request.message,
                 },
                 &mut messages,
                 text,
@@ -1405,6 +1493,9 @@ enum PreparedTurn {
         tools: Vec<ToolSpec>,
         scope: Option<GenerationScope>,
         thread_path: Option<String>,
+        /// The conversation's earlier exchanges, for any `repotory_ask` call the
+        /// model makes during this generation.
+        ask_history: Vec<Value>,
     },
 }
 
@@ -1428,7 +1519,13 @@ struct Round<'a> {
     model: &'a str,
     tools: &'a [ToolSpec],
     turn: &'a TurnScope,
+    /// What an `repotory_ask` call needs to continue this conversation.
+    ask_history: &'a [Value],
     cancel: &'a AtomicBool,
+    /// The user's question for this turn: the grounding gate's input — a
+    /// measurement-shaped question answered without a measurement tool is the
+    /// regression the gate terminates.
+    question: &'a str,
 }
 
 /// Input validation and replay detection, in the order the contract requires.
@@ -1528,6 +1625,9 @@ async fn prepare_turn(
     // `scope` and `thread_path` are set only by the threaded branch below.
     let mut scope: Option<GenerationScope> = None;
     let mut thread_path: Option<String> = None;
+    // Empty for a temporary conversation: no thread, no tools, nothing to
+    // continue (the no-Cinder contract keeps that turn single-shot on purpose).
+    let mut ask_history: Vec<Value> = Vec::new();
     let (messages, tools) = if let Some(thread) = &request.thread_id {
         append(
             session,
@@ -1544,6 +1644,10 @@ async fn prepare_turn(
         let history: Vec<Message> = serde_json::from_value(value["messages"].clone())
             .map_err(|e| format!("invalid Cinder history: {e}"))?;
         let mut context = context(&history, &request.message_id)?;
+        // Read before the system prompt is prepended and before any tool round
+        // appends messages: this is the CONVERSATION up to the new question,
+        // which is exactly what an ask call inside this generation continues.
+        ask_history = earlier_exchanges(&context);
         // Function Calling is a Cinder-thread capability: the memory
         // tools are the server's, so a temporary conversation has none,
         // and the system prompt exists only when tools do — the
@@ -1616,6 +1720,7 @@ async fn prepare_turn(
         tools,
         scope,
         thread_path,
+        ask_history,
     })
 }
 
@@ -1629,6 +1734,16 @@ async fn stream_rounds(
     emit: &mut impl FnMut(ChatChunk),
 ) -> Result<String, String> {
     let mut round_number: usize = 0;
+    // The tool ledger: which tools ran successfully this turn. A measurement
+    // question answered with an empty ledger is the ungrounded case the
+    // grounding gate terminates. `correction_owed` schedules the one-shot
+    // nudge for the next iteration; `correction_used` records that the nudge
+    // has already fired, so the gate never forces more than one correction
+    // round and falls through to the annotation when the model still
+    // produces an ungrounded answer.
+    let mut ledger: Vec<String> = Vec::new();
+    let mut correction_owed = false;
+    let mut correction_used = false;
     loop {
         round_number += 1;
         // A disconnected webview must not start (or continue) another
@@ -1638,12 +1753,26 @@ async fn stream_rounds(
         }
         // The round cap: once spent, the next call is text-only, so the
         // answer arrives in words instead of the cap silently turning
-        // into an empty reply.
+        // into an empty reply. The correction round KEEPS its tools: the
+        // note the gate injects tells the model to actually call a measurement
+        // tool (or to say it cannot), so holding tools out would defeat it.
+        let grounding_active =
+            question_has_measure_intent(round.question) && !ledger_has_measurement(&ledger);
         let round_tools: &[ToolSpec] = if round_number > MAX_TOOL_ROUNDS {
             &[]
         } else {
             round.tools
         };
+        if correction_owed {
+            correction_owed = false;
+            correction_used = true;
+            let note = correction_note(round.question, round.turn.scope.is_some());
+            // A user-role instruction, not system: the correction lands mid-
+            // array, and a strict provider may refuse a system message that
+            // is not the conversation's first one. A user instruction is
+            // accepted everywhere, and the note reads as one.
+            messages.push(ChatMessage::user(note));
+        }
         let streamed = match round
             .client
             .chat_stream(round.model, messages.as_slice(), round_tools, |delta| {
@@ -1671,10 +1800,43 @@ async fn stream_rounds(
             break Err("the chat window disconnected; generation was stopped".to_string());
         }
         if streamed.tool_calls.is_empty() {
-            break if streamed.content.trim().is_empty() {
+            let content = streamed.content.clone();
+            // The grounding gate: a measurement-shaped question whose ledger
+            // holds no successful measurement tool. If rounds remain, the
+            // answer is NOT the turn's — it is a preamble that owes a tool
+            // call, so the visible text restarts, a correction note is pushed,
+            // and the loop runs one forced text-only round. When no rounds
+            // remain, the answer stands but is annotated: the unverified
+            // tail is what the reader (and the durable record) sees.
+            if !content.trim().is_empty() && grounding_active {
+                if !correction_used {
+                    // One-shot correction: the visible text restarts, the
+                    // note is injected by the TOP of the next iteration (the
+                    // single owner), and that round keeps its tools so the
+                    // model can genuinely measure. Echo the preamble as an
+                    // assistant turn FIRST so the user correction that follows
+                    // keeps a valid role alternation.
+                    text.clear();
+                    if !content.is_empty() {
+                        messages.push(ChatMessage::assistant(content));
+                    }
+                    correction_owed = true;
+                    round_number -= 1;
+                    continue;
+                }
+                // The correction already fired and the answer is still
+                // ungrounded: it stands, annotated, so the reader and the
+                // durable record both see the honesty mark.
+                break Ok(format!(
+                    "{}{}",
+                    content,
+                    unverified_annotation(round.question, round.turn.scope.is_some())
+                ));
+            }
+            break if content.trim().is_empty() {
                 Err("the provider returned no answer".to_string())
             } else {
-                Ok(streamed.content)
+                Ok(content)
             };
         }
         if round.tools.is_empty() {
@@ -1769,6 +1931,7 @@ async fn stream_rounds(
                 &tool_call.name,
                 arguments,
                 round.turn.scope.as_ref(),
+                round.ask_history,
                 |card: &crate::provider_commands::ApprovalRequest| {
                     // The card travels on the same channel as the stream:
                     // the window drawing it is the one that asked for the
@@ -1785,6 +1948,13 @@ async fn stream_rounds(
                 },
             )
             .await;
+            // Ledger entry: a successful execution is what grounds a later
+            // measurement claim. A refusal is NOT a measurement — the model
+            // can still say "I could not measure", and that honesty is the
+            // gate's target, not a grounding.
+            if ok {
+                ledger.push(tool_call.name.clone());
+            }
             messages.push(ChatMessage::tool_result(tool_call.id.clone(), content));
             emit(ChatChunk {
                 delta: String::new(),
@@ -1830,6 +2000,149 @@ fn mark_interrupted(
 
 /// Records the finished outcome (success or failure) together with the scope
 /// the replay will need if the persist step below fails.
+/// The tools whose successful execution is what makes a measured answer
+/// measurable: the local git face plus the two Cinder faces that read the
+/// knowledge base and the measured metrics. Anything else (a note search,
+/// a wiki read, the ask sub-agent) does NOT measure the repository.
+const MEASURE_TOOLS: &[&str] = &[
+    "warden_git_log",
+    "warden_grep",
+    ASK_TOOL,
+    "repotory_metrics",
+];
+
+/// Question-shaped intent markers that make an answer a MEASUREMENT claim:
+/// commit counts, lines changed, contributors, repository rosters, activity.
+/// A question that hits one of these, answered without a measurement tool
+/// having run, is exactly the shape where the model fills the gap with
+/// invented lists — the regression the grounding gate exists for.
+const MEASURE_INTENT_MARKERS: &[&str] = &[
+    // 提交 / 代码量 family: counts of commits and of changed lines.
+    "提交",
+    "代码量",
+    "代码行",
+    "行数",
+    "多少行",
+    "写了几行",
+    "写了多少代码",
+    // 名单 family: a roster of who or what touched the repository.
+    "贡献者",
+    "仓库",
+    // English equivalents.
+    "commit",
+    "contributor",
+    "repositor",
+    "activity",
+    "how many lines",
+    "lines added",
+    "lines deleted",
+];
+
+/// The markers above are substrings, so they also fire on a question that
+/// merely MENTIONS commits without asking for a measurement. Two families are
+/// retired here: a request to PERFORM a commit (the answer will be a commit,
+/// not a count), and a question ABOUT commit messages (how to write one is
+/// not how many there are). A false positive here is not free: the gate would
+/// append an UNVERIFIED tail to an answer that never claimed a number.
+const MEASURE_INTENT_NEGATIVES: &[&str] = &[
+    // Action requests: the answer is a commit, not a count of them.
+    "commit this",
+    "commit for me",
+    "commit the changes",
+    "commit my",
+    "commit it",
+    "make a commit",
+    "write a commit",
+    "提交一下",
+    "帮我提交",
+    "提交代码",
+    "提交这个",
+    // Questions ABOUT commits (how to write one, which convention to follow).
+    "commit message",
+    "commit msg",
+    "commit convention",
+    "commit lint",
+    "how to write",
+    "how do i write",
+    "怎么写",
+    "如何写",
+    "怎么提交",
+    "如何提交",
+    "规范",
+    "格式",
+];
+
+fn question_has_measure_intent(question: &str) -> bool {
+    let lower = question.to_lowercase();
+    if !MEASURE_INTENT_MARKERS
+        .iter()
+        .any(|marker| lower.contains(marker))
+    {
+        return false;
+    }
+    // A negative only retires a marker that already hit, so it can be a
+    // phrase on its own without hiding a genuine measurement question.
+    !MEASURE_INTENT_NEGATIVES
+        .iter()
+        .any(|negative| lower.contains(negative))
+}
+
+/// Whether the turn's tool ledger carries at least one successful call that
+/// can ground a measurement claim: a git/grep execution or a successful
+/// knowledge/metrics read.
+fn ledger_has_measurement(ledger: &[String]) -> bool {
+    ledger
+        .iter()
+        .any(|name| MEASURE_TOOLS.contains(&name.as_str()))
+}
+
+/// The user-visible tail appended to an UNVERIFIED measurement-shaped answer:
+/// the claim was not backed by a tool that ran this turn, and the reader is
+/// told which tool would back it. It is appended BEFORE the answer is
+/// persisted, so the honesty mark travels with the record.
+fn unverified_annotation(question: &str, has_scope: bool) -> String {
+    let marker = "!".repeat(20);
+    let detail = if has_scope {
+        "Open the repository in the conversation and ask again — the local git \
+         tools will run against it."
+    } else {
+        "Open a conversation scoped to that repository (or one under it) so \
+         the local git tools can measure it."
+    };
+    format!(
+        "\n\n\n{marker}\nUNVERIFIED: this answer makes measurement claims about \
+         \"{q}\" but no measurement tool ran this turn ({which}). It is \
+         ungrounded, not a confirmed fact. {detail}",
+        q = question.chars().take(80).collect::<String>(),
+        which = if has_scope {
+            "the local git tools were available but not called"
+        } else {
+            "the local git tools need a repository scope this conversation has none"
+        },
+    )
+}
+
+fn correction_note(question: &str, has_scope: bool) -> String {
+    let source = if has_scope {
+        "call warden_git_log or warden_grep FIRST and answer only from what \
+         returns; if they return nothing, say that instead of listing commits \
+         or contributors"
+    } else {
+        "the local git tools are not available in this conversation (it has no \
+         repository scope), so the commit/contribution part cannot be measured \
+         here — say exactly that, and answer only the parts a tool actually \
+         returned"
+    };
+    format!(
+        "Your previous reply to \"{q}\" made concrete claims, but no tool \
+         returned anything to back them this turn. Rewrite it: {s}. Cut every \
+         repository name, contributor, version, count or date that no tool \
+         returned, and state plainly what is still unmeasured.",
+        q = question.chars().take(80).collect::<String>(),
+        s = source
+    )
+}
+
 fn record_outcome(
     state: &GenerationState,
     key: &(Option<String>, String),
@@ -2082,6 +2395,101 @@ mod tests {
         }
     }
 
+    // --- the grounding gate: the regression it terminates is a measurement
+    // question answered from an empty tool ledger. These tests pin the
+    // decision functions so the gate cannot silently stop firing.
+
+    #[test]
+    fn a_question_about_commits_or_contributors_carries_measure_intent() {
+        for q in [
+            "能看到 CBiMoney 的今日提交内容吗",
+            "昨天写了几行代码",
+            "这个仓库有哪些贡献者",
+            "how many commits today",
+            "list the contributors",
+        ] {
+            assert!(question_has_measure_intent(q), "should detect: {q}");
+        }
+    }
+
+    #[test]
+    fn a_plain_question_has_no_measure_intent() {
+        for q in [
+            "为什么把生成翻译件的逻辑删掉了",
+            "这段代码现在怎么工作",
+            "CBiMoney 是什么项目",
+            "explain the retry policy",
+        ] {
+            assert!(!question_has_measure_intent(q), "should not: {q}");
+        }
+    }
+
+    /// A request to PERFORM a commit mentions "commit" but asks for an
+    /// action, not a measurement. Treating it as measure intent made the
+    /// grounding gate append an UNVERIFIED tail to an answer that never
+    /// claimed a number.
+    #[test]
+    fn a_commit_request_is_not_a_measure_question() {
+        for q in [
+            "commit this for me",
+            "commit the changes",
+            "帮我提交一下代码",
+            "commit message 规范是什么",
+        ] {
+            assert!(!question_has_measure_intent(q), "should not: {q}");
+        }
+    }
+
+    #[test]
+    fn an_empty_ledger_has_no_measurement() {
+        assert!(!ledger_has_measurement(&[]));
+    }
+
+    #[test]
+    fn a_successful_git_or_metrics_call_grounds_the_ledger() {
+        let ledger = vec!["warden_git_log".into(), "repotory_metrics".into()];
+        assert!(ledger_has_measurement(&ledger));
+    }
+
+    #[test]
+    fn a_notes_only_ledger_does_not_ground_a_measurement_claim() {
+        // A knowledge lookup is NOT a measurement of the repository: it may
+        // explain intent, but it cannot stand behind "today's commits".
+        let ledger = vec!["repotory_notes_search".into(), "repotory_wiki_read".into()];
+        assert!(!ledger_has_measurement(&ledger));
+    }
+
+    #[test]
+    fn the_unverified_annotation_names_the_missing_tool_by_scope() {
+        let scoped = unverified_annotation("今日提交", true);
+        assert!(
+            scoped.contains("available but not called"),
+            "scoped: {scoped}"
+        );
+        let unscoped = unverified_annotation("今日提交", false);
+        assert!(
+            unscoped.contains("repository scope"),
+            "unscoped: {unscoped}"
+        );
+        // The marker is a run of '!', not a Vec display artefact.
+        assert!(scoped.contains("!!!!!!!!!!!!!!!!!!!!"), "marker: {scoped}");
+    }
+
+    #[test]
+    fn the_correction_note_tells_the_model_what_to_cut() {
+        let scoped = correction_note("今日提交", true);
+        assert!(scoped.contains("warden_git_log"), "scoped: {scoped}");
+        let unscoped = correction_note("今日提交", false);
+        assert!(
+            unscoped.contains("not available"),
+            "unscoped must not pretend git can run: {unscoped}"
+        );
+        assert!(
+            unscoped.contains("Cut"),
+            "both branches cut ungrounded lists"
+        );
+    }
+
     /// An optional string that is None leaves the wire as an ABSENT key, not
     /// as null: Cinder's parameter layer treats a present key as supplied and
     /// would refuse null where it wants a string. `json!` renders `None` as
@@ -2325,5 +2733,93 @@ diff --git a/README.md b/README.md
         assert_eq!(&date[7..8], "-", "{stamp}");
         // YYYY-MM-DD (10) + space (1) + HH (2) → the colon sits at 13.
         assert_eq!(&tail[13..14], ":", "{stamp}");
+    }
+
+    // -------------------------------------------- the ask call's context
+
+    fn chat(role: &str, content: &str) -> ChatMessage {
+        ChatMessage {
+            role: role.into(),
+            content: content.into(),
+            tool_call_id: None,
+            tool_calls: None,
+        }
+    }
+
+    /// The ask sub-agent is a separate model call, so the conversation has to
+    /// travel as arguments. What travels: complete pairs, oldest first, the
+    /// trailing question excluded (it is the question being asked now).
+    #[test]
+    fn earlier_exchanges_pairs_the_conversation_before_the_question() {
+        let messages = vec![
+            chat("user", "why 503?"),
+            chat("assistant", "the collector retries"),
+            chat("user", "and staging?"),
+            chat("assistant", "same budget"),
+            chat("user", "so what should I change?"),
+        ];
+        let history = earlier_exchanges(&messages);
+        assert_eq!(
+            history,
+            vec![
+                json!({"question": "why 503?", "answer": "the collector retries"}),
+                json!({"question": "and staging?", "answer": "same budget"}),
+            ]
+        );
+    }
+
+    /// A lone question is not a pair: Cinder renders each pair as a
+    /// user/assistant turn, and "user, user" is what strict providers reject.
+    #[test]
+    fn earlier_exchanges_keeps_only_complete_pairs() {
+        let messages = vec![
+            chat("user", "unanswered"),
+            chat("user", "answered"),
+            chat("assistant", "yes"),
+        ];
+        let history = earlier_exchanges(&messages);
+        assert_eq!(
+            history,
+            vec![json!({"question": "answered", "answer": "yes"})]
+        );
+    }
+
+    /// The tail is what a follow-up refers to, and Cinder caps at the same
+    /// number — sending more would only be clipped there.
+    #[test]
+    fn earlier_exchanges_keeps_the_newest_turns() {
+        let mut messages = Vec::new();
+        for i in 0..ASK_HISTORY_TURNS + 3 {
+            messages.push(chat("user", &format!("q{i}")));
+            messages.push(chat("assistant", &format!("a{i}")));
+        }
+        messages.push(chat("user", "now?"));
+        let history = earlier_exchanges(&messages);
+        assert_eq!(history.len(), ASK_HISTORY_TURNS);
+        assert_eq!(history[0]["question"], json!("q3"));
+        assert_eq!(
+            history[history.len() - 1]["question"],
+            json!(format!("q{}", ASK_HISTORY_TURNS + 2))
+        );
+    }
+
+    #[test]
+    fn with_ask_history_adds_the_tail_and_respects_what_the_model_sent() {
+        let history = vec![json!({"question": "q", "answer": "a"})];
+        let added = with_ask_history(json!({"query": "and staging?"}), &history);
+        assert_eq!(added["history"], json!(history));
+        assert_eq!(added["query"], json!("and staging?"));
+
+        // The model read the conversation itself; its own list wins.
+        let own = json!({"query": "q", "history": [{"question": "x", "answer": "y"}]});
+        assert_eq!(with_ask_history(own.clone(), &history), own);
+
+        // No earlier exchange: no empty array, which would claim a continuation
+        // that has nothing behind it.
+        let bare = json!({"query": "q"});
+        assert_eq!(with_ask_history(bare.clone(), &[]), bare);
+
+        // A tool call whose arguments are not an object is left alone.
+        assert_eq!(with_ask_history(json!("oops"), &history), json!("oops"));
     }
 }
