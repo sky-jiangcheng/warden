@@ -31,6 +31,13 @@ dist-ssr
 .playwright/
 .playwright-cli/
 
+# Local UI-audit artifacts (screenshots + report, one-off review runs).
+# The archived sets under outputs/screenshots/ are the committed evidence;
+# these dated audit runs are the scratch they were culled from.
+audit.html
+audit-mock.js
+outputs/audit-*/
+
 # Local npm cache workaround: this maintainer machine's ~/.npm is root-owned,
 # so installs run with `npm --cache ./.npm-cache`. The cache is machine
 # scratch, never an input; CI uses `npm ci` with the runner's own cache.

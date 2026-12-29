@@ -164,8 +164,15 @@ character also left Cinder (its whole floating entry was removed there), so one 
 place. **The window holds the pet and one speech bubble, nothing else**: the metric line,
 the status line and the "chat" button are gone — numbers belong to the conversation (see ②), and the
 entrances are click / `⌥Space` / the tray, so a few lines of text on top of a character were just another
-layer of interface. **Only the cat body starts a
-native window drag** (`window_drag`); no control carries `data-tauri-drag-region` — an illustration made
+layer of interface. **Only the pet body starts a window drag** (`window_drag`), and on macOS it does **not** go through
+AppKit's `performWindowDragWithEvent:`: that API only means anything while a mouse event is being
+dispatched, and the pointerdown reaches Rust one IPC hop later, when `NSApp.currentEvent` is no longer
+that click — so the event tao synthesises moves nothing, **silently and without an error**. The drag
+follows the cursor instead: the pointer's offset inside the window is captured once, and every tick the
+window is placed at "cursor − offset" until `pressedMouseButtons` reports the button up — no event
+needed, and no window focus either. Both windows also set `acceptFirstMouse`: an Accessory app is
+almost never frontmost, and the first click should not be spent merely activating the window. No control
+carries `data-tauri-drag-region` — an illustration made
 into a button is a button the user cannot press, and they will blame the program. **Closing the window
 hides it; only the tray's Quit exits**: `on_window_event` answers `CloseRequested` with `prevent_close`
 plus a hide, and the reason written in the code is "keep both webviews and their in-flight chat tasks
@@ -178,7 +185,7 @@ long-lived channel.
 no longer carries a resident panel** (landed the same day). The model request now carries `tools` — a
 read-only whitelist filtered live from the server's `tools/list` (`repotory_metrics` /
 `repotory_context` / `projects_list` / `projects_stats` / `notes_search` / `notes_read` /
-`wiki_search` / `wiki_read`), **with the schemas passed through verbatim from the server**; a model
+`notes_duplicates` / `wiki_search` / `wiki_read` / `ask`), **with the schemas passed through verbatim from the server**; a model
 that names a tool outside the whitelist (including write tools the server advertises) gets a
 **client-side refusal**, never an execution; `repotory_chat` is not in the model's tool face at all —
 **persisting the reply is Warden's own job, and a model that could append would double-write the very
@@ -200,6 +207,20 @@ has the knowledge base governed" — and a model shown only one of them will ans
 I watch" in the wrong register. When the watchlist is empty the passage does not appear at all: no list
 is invented. A temporary conversation
 without Cinder carries no tools and no system prompt; its single-turn contract is unchanged.
+
+**`repotory_ask` is in the tool face and carries the conversation's tail** (added 2026-11-30): it is
+the one tool that ANSWERS rather than lists — Cinder retrieves, answers, and returns a `Sources:`
+list — at the cost of a second model call, so the prompt names it for "explain this / show me the
+sources" questions rather than for looking up a single record. That call is a separate model request
+and cannot see this conversation, so Warden fills its `history` with the last 8 exchanges (oldest
+dropped first, the same ceiling as the server's `askHistoryMaxTurns`) and only with COMPLETE pairs —
+a turn with no answer would put two user messages in a row, which some providers reject. A history
+the model supplied itself wins: it read the conversation, and this client is only another reader of
+the same messages. The `[P1]` refs and `Sources:` block of an earlier answer are stripped by the
+SERVICE, not here: the layer that knows what they mean is the layer that removes them. Its
+request budget is 180 s instead of the generic 60 s, the same number the two IDE clients use: 60 s is
+right for a local-database lookup, and reusing it for the one call that waits on a model reports
+"slow" as "the memory layer is broken".
 
 **③ The numbers are still asked for in the conversation, never computed on the spot, and they no longer
 hang on the companion window**. To see lines of code or commits, let the model call `repotory_metrics` —
@@ -350,8 +371,8 @@ same kind of write**: the former is automatic, the latter goes through the gate.
 ④ **When it lands**: the copilot's own by-name bindings are three — `repotory_chat` (the shared
 conversation transport), `repotory_metrics` (the numbers the chat asks for) and `repotory_handoff`
 (the write-back M2 added: after the reply is saved, Warden writes a milestone checkpoint itself,
-**off the model's tool face**); **the model**, in conversation, can call the eight read-only
-whitelisted tools (see "the resident shape" ②), all read-only, so none of this touches the gate;
+**off the model's tool face**); **the model**, in conversation, can call the ten read-only
+whitelisted tools, `repotory_ask` included (see "the resident shape" ②), all read-only, so none of this touches the gate;
 the three durable-knowledge writes are **refused client-side** for the model and will never
 execute. This landed with the M2 wrap-up (2026-11-12, see the Phase 2 wrap-up notes in
 [roadmap.md](roadmap.md)).

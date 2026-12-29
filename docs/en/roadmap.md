@@ -457,3 +457,31 @@ window back, right-click for the menu (Show / Quit).
 alive — the red button must not cut off an answer (consistent with "the resident shape" in [product.md](product.md)).
 **⌥ Space is registered** (`SHORTCUT` in `src-tauri/src/tray.rs`), and **the always-visible companion
 window has landed too**; **the exact shape is still decided by user feedback**.
+
+## 2026-12-29 Independent chat experience roadmap (Warden only)
+
+> Status: W1 and W2 landed (2026-12-29). Scope: Warden repository only (Tauri v2 + Rust + vanilla TypeScript + single `styles.css`).
+> Warden is the **assistant**: it consumes memory through a read-only MCP allowlist, never touches the database directly, does not approve pages, and does not import or execute external Skills.
+> This section lists Warden's own work only; it does not carry requirements from any other project.
+
+### W1 · Chat feedback and process rows
+
+| # | Todo | Acceptance |
+|---|---|---|
+| 1 | Upgrade `src/chat.ts`'s one-line tool status (`calling … / ✓ done / failed`) into a collapsible process row: argument summary, status chip, error verdict, expanded-body layout | Multi-step tool calls are visible and traceable; failures are never swallowed |
+| 2 | Break the silent pre-first-token wait into visible stages (gathering context → waiting for the model → slow-response hint with a model-switch exit → generating) | Keep Warden's existing 60s / 180s timeout policy; improve feedback only |
+| 3 | Add a "switch model / retry" shortcut to error states | No need to retype after a failure |
+
+### W2 · Settings appearance and language groups (landed)
+
+| # | Todo | Acceptance |
+|---|---|---|
+| 4 | Restructure the existing General settings tab into four grouped segmented controls — palette / mode / density / language (no new Settings page was needed) | Warden's own compact vertical grouping, without copying the workbench's two-column shell |
+| 5 | Add `data-palette` (Nightwatch Teal / Graphite Blue), `data-density` (comfortable / compact), and three-state mode buttons; `public/prepaint.js` applies them before paint, `localStorage` persists and syncs across windows | Aligned with `styles.css` family tokens; no React / CSS Modules / i18next; the language group honestly states Chinese-only instead of showing a half-translated switch |
+| 6 | Keep the macOS layered icon pipeline driven by `scripts/apply-macos-app-icon.sh` | Continue this repo's icon contract (all-PNG icns + `AppIcon.icon` + `Assets.car`) |
+
+### Explicitly out of scope
+
+- Do not import external zip Skills, execute bundled scripts, or generate review reports inside Warden — that is workbench territory, not this product.
+- Do not add approval or knowledge-governance entries — Warden's MCP allowlist structurally excludes approval tools.
+- Do not change the memory-layer MCP tool surface or contract version — keep the existing read-only allowlist and first-screen contract probe unchanged.
