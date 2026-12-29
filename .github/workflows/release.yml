@@ -235,11 +235,14 @@ jobs:
           releaseBody: |
             Warden：跑在本机的 copilot，记忆层由 Cinder 通过 MCP 提供。
 
-            **整套应用图标重新生成。** Warden 的 8 字结标记保持不变，重新生成 Tauri PNG 尺寸阶梯、商店图标、ICO/ICNS、托盘图与应用内品牌资源，修正小尺寸渲染偏小、macOS 列表/侧栏图标噪点和旧 ICNS 编码不兼容的问题。Windows、Linux 与 macOS 安装包都使用这批新资产；macOS 发行包还在签名前编译并打包 Icon Composer 的明暗双外观图标，旧系统继续使用 `icon.icns` 回退。
+            **版本号 0.6.0（minor）**：本轮是对话体验与桌宠形象的里程碑更新。
 
-            **版本号 0.3.4**：修复 macOS 明暗外观图标在发行包中的注入路径，并同步重生成静态图标资产；不改变聊天、MCP、仓库归属或命令执行能力，按 patch 发布。
+            - **对话台**：助手回答支持安全 Markdown 渲染（标题、列表、围栏代码、引用、表格、行内样式，链接只放行 http/https，全程不碰 innerHTML）；排版对齐 DSH 节奏（14px/24px 无衬线、16px 段距、6px 列表项、\-0.01em 字距）。工具调用升级为可折叠过程行，首字节前给出可见阶段与切换模型出口，出错可一键调整模型。
+            - **外观与语言**：设置页「通用」重构为配色（守夜青 / 石墨蓝）、三态明暗、密度（舒适 / 紧凑）、语言四组；首绘前预应用防闪烁，跨窗同步；语言组诚实标注当前仅中文。
+            - **桌宠**：重新设计为常驻清醒的轻量机器人——细描边纸色机身、两只独立小眼睛、青绿状态点；去掉厚重外框、天线和睡觉状态（不闭眼、不打盹），保留视线跟随、眨眼与情绪反馈。
+            - **窗口与记忆层**：macOS 伴侣窗自跟随拖拽（`window_drag` + `acceptFirstMouse`）、多轮 `repotory_ask` 历史（最近 8 轮）、测量类问题的事实校验闸门；弹窗打开兜底不再依赖监听器注册顺序。
 
-            **边界**：仓库归属仍只从主题面板设置，模型工具改归属的口子没有放开（`repotory_chat` 的 `set_path` 仍在白名单外，防双写边界不变）；命令面仍是白名单（M3 进行中）；`panic = "abort"` 与被 SIGKILL 时 `Drop` 无法运行仍是未修残留。
+            **边界**：审批权仍只在 Cinder Desktop（Warden 的 MCP 白名单不含审批工具）；命令面仍是白名单；仓库归属只从主题面板设置。
 
             Warden needs `repotory-mcp` (or the renamed `cinder-mcp`) on PATH for the memory layer; the chat itself works with any OpenAI-compatible provider. Run `repotory-agent init` from a terminal to check this machine before opening the app.
           releaseDraft: false
