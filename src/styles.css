@@ -787,10 +787,13 @@ body {
    are not part of it. No checkbox, no label, no click: a muted row with a
    provenance chip. The separation is the point — a project can be starred in
    Cinder without becoming a Warden context candidate, and vice versa. */
-.cinder-starred { margin-top: 22px; border-top: 1px solid var(--border-subtle); padding-top: 4px; }
-.cinder-starred .card__head { padding-top: 14px; }
-.cinder-starred .card__title { font-size: 12.5px; }
-.cinder-starred .card__hint { margin-bottom: 10px; }
+.cinder-starred { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border-subtle); }
+.memory-details { margin-top: 8px; }
+.memory-details summary { display: flex; align-items: center; gap: 8px; font-size: var(--text-small); color: var(--text-secondary); cursor: pointer; list-style: none; }
+.memory-details summary::-webkit-details-marker { display: none; }
+.memory-details summary::before { content: "▸"; font-size: 10px; color: var(--text-tertiary); }
+.memory-details[open] summary::before { content: "▾"; }
+.memory-details summary .chip { margin-top: 0; }
 .project--cinder { background: transparent; border-style: dashed; }
 .project--cinder .project__name { cursor: default; font-weight: 500; color: var(--text-secondary); }
 

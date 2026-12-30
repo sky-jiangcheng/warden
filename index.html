@@ -102,7 +102,7 @@
         </section>
         <section class="memory-block" aria-labelledby="memory-knowledge-title">
           <h3 id="memory-knowledge-title">已批准知识</h3>
-          <p class="memory-hint">只读视图。待批准的页不在这里——审批在 Cinder Desktop 做。</p>
+          <p class="memory-hint">只读视图。待批准的页不在这里——本页面只展示已批准内容。</p>
           <div id="memory-knowledge-body"><p class="memory-hint">读取中…</p></div>
         </section>
         <section class="memory-block" aria-labelledby="memory-session-title">
@@ -242,27 +242,31 @@
               <button class="btn btn--primary" id="repo-save-projects" type="button">保存所选</button>
               <span class="meta" id="projects-note">选中的项目会成为聊天时可附加的上下文。</span>
             </div>
-            <section class="cinder-starred" aria-labelledby="cinder-starred-title">
-              <div class="card__head"><h3 class="card__title" id="cinder-starred-title">Cinder 收藏的项目</h3><span class="chip chip--quiet" id="cinder-chip">读取中</span></div>
-              <p class="card__hint">这些项目已在 Cinder 里收藏，这里仅作展示；未连接记忆源时会显示未连接状态。要更改请到 Cinder 里操作。</p>
-              <ul class="projects" id="cinder-projects" aria-label="Cinder 收藏的项目（只读）"></ul>
-            </section>
             <p class="meta meta--error" id="repo-error"></p>
           </section>
 
           <section class="card">
             <div class="card__head">
-              <h2 class="card__title">记忆源（可选）</h2>
+              <h2 class="card__title">外部记忆源（可选）</h2>
               <span class="chip" id="memory-chip">检测中</span>
             </div>
             <p class="card__hint">
-              会话与历史已由 Warden 本地保存；接入 Cinder 后可额外读取项目上下文与
-              共享记忆。未安装或连不上时仍为仅本地模式，聊天与仓库工具照常可用。
-              工具清单由服务端给出，本仓不抄一份。
+              Warden 的会话与历史完全本地保存；需要跨会话上下文时可连接外部记忆源
+              （如 Cinder）。未连接或连不上时仍为仅本地模式，聊天与仓库工具照常可用。
             </p>
             <p class="meta" id="memory-path"></p>
-            <ul class="memory-tools" id="memory-tools" aria-label="记忆源工具清单"></ul>
-            <p class="meta" id="memory-version"></p>
+            <details class="memory-details">
+              <summary>工具清单与连接信息</summary>
+              <ul class="memory-tools" id="memory-tools" aria-label="记忆源工具清单"></ul>
+              <p class="meta" id="memory-version"></p>
+            </details>
+            <section class="cinder-starred" aria-labelledby="cinder-starred-title">
+              <details class="memory-details">
+                <summary><span id="cinder-starred-title">记忆源收藏的项目</span><span class="chip chip--quiet" id="cinder-chip">读取中</span></summary>
+                <p class="card__hint">来自已连接记忆源的只读项目列表，仅供查看；Warden 自己的项目在上方管理。</p>
+                <ul class="projects" id="cinder-projects" aria-label="记忆源收藏的项目（只读）"></ul>
+              </details>
+            </section>
             <p class="meta meta--error" id="memory-error"></p>
             <button class="btn" id="memory-retry" type="button" hidden>重试连接</button>
           </section>
@@ -271,7 +275,7 @@
         <div class="settings-panel" id="panel-general" role="tabpanel" aria-labelledby="tab-general" hidden>
           <section class="appearance-group">
             <h3>配色</h3>
-            <p>沿用 Cinder 家族的纸与墨 · Warden 签名是守夜青，也可切到石墨蓝</p>
+            <p>纸与墨的家族配色 · 守夜青是 Warden 签名色，也可切到石墨蓝</p>
             <div class="segmented" id="palette-options" role="group" aria-label="配色">
               <button class="segmented__btn" type="button" data-palette="warm" aria-pressed="true">守夜青</button>
               <button class="segmented__btn" type="button" data-palette="slate" aria-pressed="false">石墨蓝</button>
@@ -330,10 +334,10 @@
               <span class="chip chip--quiet">0.7 · 独立 personal agent</span>
             </div>
             <ul class="boundary">
-              <li><span class="boundary__name">本地会话</span><span class="boundary__note">主题与消息由 Warden 自己保存，Cinder 仅作可选镜像</span></li>
-              <li><span class="boundary__name">可选记忆</span><span class="boundary__note">接入 Cinder 后读取项目上下文与共享记忆；未连接时仅本地模式</span></li>
+              <li><span class="boundary__name">本地会话</span><span class="boundary__note">主题与消息由 Warden 自己保存，不依赖外部服务</span></li>
+              <li><span class="boundary__name">可选记忆</span><span class="boundary__note">可按需连接外部记忆源（如 Cinder）获取跨会话上下文；未连接时仅本地模式</span></li>
               <li><span class="boundary__name">白名单工具</span><span class="boundary__note">命令执行走白名单，写操作需逐次确认</span></li>
-              <li><span class="boundary__name">审批在人</span><span class="boundary__note">知识页审批只在 Cinder Desktop，Warden 不持有审批入口</span></li>
+              <li><span class="boundary__name">审批不在本端</span><span class="boundary__note">Warden 不持有知识页审批入口，只读取已批准内容</span></li>
               <li><span class="boundary__name">本地技能</span><span class="boundary__note">Markdown 工作流仅注入上下文，不执行随包脚本</span></li>
             </ul>
           </section>
@@ -343,7 +347,7 @@
     <dialog class="sheet topic-sheet" id="topics-sheet" aria-labelledby="topics-heading">
       <header class="sheet__head"><div><span class="eyebrow">CONVERSATIONS</span><h2 id="topics-heading">对话主题</h2></div><button class="icon-btn" type="button" data-close="topics-sheet" aria-label="关闭对话历史">×</button></header>
       <div class="sheet__body">
-        <button class="btn btn--primary" id="topic-new-in-sheet" type="button">＋ 新建对话</button><p class="card__hint" id="topics-note">主题由 Warden 本地保存；连接 Cinder 后可选择性镜像。</p>
+        <button class="btn btn--primary" id="topic-new-in-sheet" type="button">＋ 新建对话</button><p class="card__hint" id="topics-note">主题由 Warden 本地保存。</p>
         <ul class="topic-list" id="topic-list" aria-label="对话主题列表"></ul>
         <form class="rename-form" id="topic-rename-form"><label for="topic-rename">当前主题名称</label><div class="form__row"><input class="field" id="topic-rename" maxlength="120" required /><button class="btn btn--primary" id="topic-rename-save" type="submit">重命名</button></div><p class="meta meta--error" id="topic-error" role="alert"></p></form>
         <div class="scope-form"><label for="topic-scope">当前主题的仓库归属</label><div class="form__row"><select class="field" id="topic-scope" aria-label="对话仓库归属" title="对话仓库归属；回复中不可改，空闲主题可改挂或清除"><option value="">不附加仓库</option></select></div><p class="meta" id="topic-scope-note">回复中不可改；空闲主题可改挂或清除。归属决定下次回复能否写入交接。</p></div>

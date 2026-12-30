@@ -330,10 +330,10 @@ function renderMemory(status: ShellStatus) {
 
   if (!memory.available) {
     setChip(chip, "仅本地模式", "quiet");
-    path.textContent = "未连接可选记忆源 —— 本地会话、历史与工具照常可用；安装 Cinder 后可接入共享记忆";
+    path.textContent = "未连接外部记忆源 —— 本地会话、历史与工具照常可用；可在项目设置中接入可选记忆源";
     retry.hidden = false;
     banner.hidden = false;
-    bannerText.textContent = "当前为仅本地模式：聊天与仓库工具照常可用，没有跨会话记忆依据。";
+    bannerText.textContent = "当前为仅本地模式：聊天与仓库工具照常可用，没有跨会话外部记忆依据。";
     return;
   }
 
@@ -341,13 +341,13 @@ function renderMemory(status: ShellStatus) {
 
   if (!memory.connected) {
     setChip(chip, "连不上", "warn");
-    error.textContent = memory.error ?? "记忆层没有应答";
+    error.textContent = memory.error ?? "记忆源没有应答";
     // The server may have been installed a moment ago; a retry is cheaper
     // than telling the user to restart the app.
     retry.hidden = false;
     banner.hidden = false;
     bannerRetry.hidden = false;
-    bannerText.textContent = "当前为仅本地模式：记忆源连不上，聊天与仓库工具照常可用，这次没有记忆依据。";
+    bannerText.textContent = "当前为仅本地模式：记忆源连不上，聊天与仓库工具照常可用，这次没有外部记忆依据。";
     return;
   }
 
@@ -566,7 +566,7 @@ async function loadCinderStarred(): Promise<void> {
     if (starred.length === 0) {
       const empty = document.createElement("li");
       empty.className = "roots__empty";
-      empty.textContent = "Cinder 里还没有收藏项目。";
+      empty.textContent = "记忆源里还没有收藏项目。";
       list.appendChild(empty);
     } else {
       for (const project of starred) list.appendChild(renderCinderRow(project));
@@ -576,7 +576,7 @@ async function loadCinderStarred(): Promise<void> {
     list.replaceChildren();
     const empty = document.createElement("li");
     empty.className = "roots__empty";
-    empty.textContent = "读取失败：Cinder 未连接或暂不可用。";
+    empty.textContent = "读取失败：记忆源未连接或暂不可用。";
     list.appendChild(empty);
     setReadOnlyChip(chip, "未连接", "warn");
   }
@@ -609,7 +609,7 @@ function renderCinderRow(project: { name: string; path: string }): HTMLLIElement
   tags.className = "project__tags";
   const chip = document.createElement("span");
   chip.className = "chip chip--quiet";
-  chip.textContent = "Cinder 收藏 · 只读";
+  chip.textContent = "只读 · 外部记忆源";
   tags.appendChild(chip);
   item.append(main, tags);
   return item;
@@ -978,7 +978,7 @@ function renderContext(body: HTMLElement, panel: Panels["context"]): void {
 function renderKnowledge(body: HTMLElement, panel: Panels["knowledge"]): void {
   body.replaceChildren();
   if (!panel.connected) {
-    body.append(hint(panel.problem ?? "记忆层未连接，看不到已批准知识。"));
+    body.append(hint(panel.problem ?? "记忆源未连接，看不到已批准知识。"));
     return;
   }
   if (panel.problem) {
@@ -1018,11 +1018,11 @@ function renderKnowledge(body: HTMLElement, panel: Panels["knowledge"]): void {
 function renderSession(body: HTMLElement, panel: Panels["memory"]): void {
   body.replaceChildren();
   if (!panel.connected) {
-    body.append(hint(panel.problem ?? "记忆层未连接，看不到跨会话记忆。"));
+    body.append(hint(panel.problem ?? "记忆源未连接，看不到跨会话记忆。"));
     return;
   }
   if (!panel.briefing) {
-    body.append(hint(panel.problem ?? "记忆层没有给出这个仓库的上下文。"));
+    body.append(hint(panel.problem ?? "记忆源没有给出这个仓库的上下文。"));
     return;
   }
   // The briefing is Markdown the server rendered. It is shown as PLAIN TEXT:
@@ -1063,7 +1063,7 @@ function main() {
       setChip(pick<HTMLElement>("#memory-chip"), "未连接", "warn");
       pick<HTMLElement>("#memory-error").textContent = errorText(error);
       pick<HTMLElement>("#memory-banner").hidden = false;
-      pick<HTMLElement>("#memory-banner-text").textContent = "本次对话没有上下文依据：记忆层状态读取失败，聊天照常可用。";
+      pick<HTMLElement>("#memory-banner-text").textContent = "本次对话没有外部记忆依据：记忆源状态读取失败，聊天照常可用。";
       pick<HTMLButtonElement>("#memory-banner-retry").hidden = false;
     } finally {
       refreshing = false;
@@ -1119,7 +1119,7 @@ function main() {
     setReadOnlyChip(pick<HTMLElement>("#cinder-chip"), "未连接", "quiet");
     const cinderEmpty = document.createElement("li");
     cinderEmpty.className = "roots__empty";
-    cinderEmpty.textContent = "浏览器预览无法读取 Cinder 收藏。";
+    cinderEmpty.textContent = "浏览器预览无法读取外部记忆源项目。";
     pick<HTMLElement>("#cinder-projects").appendChild(cinderEmpty);
     pick<HTMLElement>("#memory-path").textContent = browserNote;
     pick<HTMLElement>("#tray-path").textContent = "浏览器预览没有托盘与快捷键；设置页仍可切换。";

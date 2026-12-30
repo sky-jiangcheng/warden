@@ -209,11 +209,11 @@ export function initChat() {
 
   function updateStatus(): void {
     const brand = pick<HTMLElement>("#brand-chip");
-    brand.textContent = !desktop ? "浏览器预览 · 未连接" : syncOnline ? "Cinder 已连接" : syncChecked ? "本机运行 · 未同步" : "本机运行 · 连接中";
+    brand.textContent = !desktop ? "浏览器预览 · 未连接" : syncOnline ? "记忆源已连接" : syncChecked ? "本机运行 · 未同步" : "本机运行 · 连接中";
     brand.dataset.connected = String(desktop && syncOnline);
     const status = pick<HTMLElement>("#sync-status");
     status.textContent = active.busy ? "正在回复" : active.readError ? "读取失败 · 未同步" : active.thread ? (syncOnline ? "已同步" : "未同步") : temporary(active) ? "临时对话 / 未同步" : "新主题";
-    status.title = active.thread ? "主题由 Warden 本地保存；连接 Cinder 后可选择性镜像。" : "临时对话只在本窗口保留；不向模型发送历史，不会伪装成已保存。";
+    status.title = active.thread ? "主题由 Warden 本地保存；可按需连接外部记忆源。" : "临时对话只在本窗口保留；不向模型发送历史，不会伪装成已保存。";
     pick<HTMLButtonElement>("#sync-retry").hidden = !desktop || (!active.readError && syncOnline);
     pick<HTMLElement>("#topic-title").textContent = active.title;
     const errorEl = pick<HTMLElement>("#chat-error");
@@ -455,7 +455,7 @@ export function initChat() {
       throw error;
     } finally {
       syncChecked = true;
-      pick<HTMLElement>("#topics-note").textContent = syncProblem ? `本地主题已保存；Cinder 镜像暂不可用，将自动重试。${syncProblem}` : "主题由 Warden 本地保存；连接 Cinder 后可选择性镜像。";
+      pick<HTMLElement>("#topics-note").textContent = syncProblem ? `本地主题已保存；可选记忆镜像暂不可用。${syncProblem}` : "主题由 Warden 本地保存。";
       renderTopics();
       updateStatus();
     }
