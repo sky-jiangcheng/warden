@@ -327,11 +327,11 @@ function renderMemory(status: ShellStatus) {
   versionLine.textContent = "";
 
   if (!memory.available) {
-    setChip(chip, "未安装", "warn");
-    path.textContent = "未找到 repotory-mcp —— 装上它即可接入记忆层（桌面 App 非必需）";
+    setChip(chip, "仅本地模式", "quiet");
+    path.textContent = "未连接可选记忆源 —— 本地会话、历史与工具照常可用；安装 Cinder 后可接入共享记忆";
     retry.hidden = false;
     banner.hidden = false;
-    bannerText.textContent = "本次对话没有记忆：本机未找到记忆层，装上它才有项目上下文依据。";
+    bannerText.textContent = "当前为仅本地模式：聊天与仓库工具照常可用，没有跨会话记忆依据。";
     return;
   }
 
@@ -345,7 +345,7 @@ function renderMemory(status: ShellStatus) {
     retry.hidden = false;
     banner.hidden = false;
     bannerRetry.hidden = false;
-    bannerText.textContent = "本次对话没有上下文依据：记忆层连不上，聊天照常可用，但模型这次没有依据。";
+    bannerText.textContent = "当前为仅本地模式：记忆源连不上，聊天与仓库工具照常可用，这次没有记忆依据。";
     return;
   }
 
@@ -362,7 +362,7 @@ function renderMemory(status: ShellStatus) {
   // against: show the generation and skip the "too old" warning rather than
   // inventing a magic number.
   const generation = version?.match(/^v?(\d+)/)?.[1] ?? null;
-  setChip(chip, version ? `记忆层 v${version} · ${memory.tools.length} 工具` : `${memory.tools.length} 工具`, "ok");
+  setChip(chip, version ? `可选记忆源 v${version} · ${memory.tools.length} 工具` : `${memory.tools.length} 工具`, "ok");
   versionLine.textContent = generation !== null
     ? `契约代 ${generation} · 版本与工具清单均由服务端上报，本仓不抄一份`
     : "契约版本未上报，本仓不猜测";

@@ -1399,6 +1399,9 @@ body { background: transparent; }
 .appearance-group:first-child { padding-top: var(--space-3); }
 .appearance-group h3 { margin: 0; font-size: var(--text-body); font-weight: 600; letter-spacing: var(--tracking-ui); }
 .appearance-group p { margin: var(--space-1) 0 var(--space-2); font-size: var(--text-small); line-height: 1.6; color: var(--text-tertiary); }
+.skill-list { display: flex; flex-direction: column; gap: 6px; }
+.skill-item { display: flex; align-items: baseline; gap: 8px; font-size: var(--text-small); color: var(--text-secondary); cursor: pointer; }
+.skill-item input { accent-color: var(--accent); }
 
 .segmented {
   display: inline-flex;

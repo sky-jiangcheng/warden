@@ -50,6 +50,41 @@ export function initChat() {
   // chip shows a visible phase instead of a timeless "正在思考…". Never changes
   // the transport's 60s / 180s timeout policy.
   let stageTimer: ReturnType<typeof setInterval> | undefined;
+  let selectedSkills: string[] = [];
+  const loadSkills = async () => {
+    if (!desktop) return;
+    try {
+      const list = await invoke<{ name: string; description: string }[]>("skill_list");
+      const group = document.getElementById("skills-group");
+      const container = document.getElementById("skill-list");
+      if (!group || !container) return;
+      group.hidden = list.length === 0;
+      container.replaceChildren();
+      for (const skill of list) {
+        const label = document.createElement("label");
+        label.className = "skill-item";
+        const box = document.createElement("input");
+        box.type = "checkbox";
+        box.checked = selectedSkills.includes(skill.name);
+        box.addEventListener("change", () => {
+          selectedSkills = box.checked
+            ? [...selectedSkills, skill.name]
+            : selectedSkills.filter(n => n !== skill.name);
+          try { localStorage.setItem("warden-skills", JSON.stringify(selectedSkills)); } catch { /* private mode */ }
+        });
+        const text = document.createElement("span");
+        text.textContent = `${skill.name} — ${skill.description}`;
+        label.append(box, text);
+        container.appendChild(label);
+      }
+    } catch { /* skills are optional */ }
+  };
+  try {
+    const stored = JSON.parse(localStorage.getItem("warden-skills") || "[]");
+    if (Array.isArray(stored)) selectedSkills = stored.filter((x): x is string => typeof x === "string");
+  } catch { /* private mode or corrupt value */ }
+  void loadSkills();
+
   // One card at a time: the generation is blocked on this answer, so a second
   // card could not be acted on anyway. `approvalTimer` is what makes the
   // countdown visible instead of leaving a dead card on screen.
@@ -563,7 +598,7 @@ export function initChat() {
         // Captured topic, not whichever topic is visible when a late chunk arrives.
         if (active === topic) render();
       };
-      await invoke("chat_send", { channel, message: text, model, providerId, threadId: topic.thread?.id ?? null, messageId });
+      await invoke("chat_send", { channel, message: text, model, providerId, threadId: topic.thread?.id ?? null, messageId, skills: selectedSkills });
       if (streamError) throw new Error(streamError);
       if (!answer.content) throw new Error("未收到模型回复，请重试。");
       // The Rust command returns after appending the assistant to Cinder.
