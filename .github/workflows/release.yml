@@ -235,13 +235,13 @@ jobs:
           releaseBody: |
             Warden：跑在本机的独立 personal agent，记忆由可选插件提供。
 
-            **版本号 0.7.0（minor）**：架构里程碑——Warden 升级为独立 personal agent on desktop（方案 B）。
+            **版本号 0.7.1（patch）**：设置页与对话主题的体验收口。
 
-            - **B1 · 会话归属回收**：主题与消息存在 Warden 本地 `conversations.json`（单一真值，事务性写入、不可变幂等追加），不再依赖 `repotory_chat` 才能启动或保留历史。首次启动一次性导入 Cinder 既有共享主题；之后对 Cinder 的写入仅为 best-effort 可选镜像，失败只记日志、不阻塞对话。
-            - **B2 · 记忆可插拔**：新增 `MemoryProvider` 抽象，`CinderMcpProvider` 是第一个实现，`LocalOnlyProvider` 是诚实兜底；`init` 与首屏从「未安装记忆层」的硬失败改为「仅本地模式」警告，聊天、历史与仓库工具照常可用。
-            - **B3 · 本地技能面**：`<config>/skills/<name>/SKILL.md` 的纯 Markdown 工作流说明可勾选注入系统提示词；无 zip 导入、无随包脚本执行、无第二套权限模型，所有动作仍走既有工具白名单与确认卡。
+            - **设置页四 tab 重排**：按单一主语收敛为「模型 / 项目（含可选记忆源）/ 通用 / 关于当前边界」，不再把模型配置与记忆层混在「连接」里；旧 `connect` 偏好自动映射到「模型」。
+            - **Provider 表单去厂商偏向**：明确支持任意 OpenAI 兼容 `/v1/chat/completions` 端点，名称与 Base URL 示例改为 OpenAI / Ollama / 本地 vLLM，按钮分为「拉取/测试」与「保存/取消」两组，模型字段点明可手填默认模型。
+            - **文案与按钮**：清除 B1 之后遗留的「共享主题 / Cinder 共享 / 第一版产品边界」旧口径，主题列表标为「本地主题」；主题「重命名」按钮升级为主按钮并与输入框等高对齐。
 
-            **不变项**：0.6.0 的安全 Markdown 渲染、DSH 排版、四组外观、常驻清醒的轻量机器人桌宠与伴侣窗全部保留；审批权仍在人手里。
+            **不变项**：0.7.0 的独立 personal agent 架构（本地会话、可选 `MemoryProvider`、本地 Markdown 技能面）与安全 Markdown / DSH 排版 / 清醒机器人桌宠均保持原样。
 
             Cinder 仍是可选的共享记忆源：安装后自动接入 `repotory-mcp`（或 `cinder-mcp`），未安装时 Warden 以仅本地模式独立运行。
           releaseDraft: false
