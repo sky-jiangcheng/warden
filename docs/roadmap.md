@@ -398,8 +398,52 @@ MCP 工具面里没有孪生工具——**要共享得先改主仓，那不是�
 | 5 | 补 `data-palette`（守夜青 / 石墨蓝）、`data-density`（舒适 / 紧凑）与三态明暗分段按钮；`public/prepaint.js` 预应用防闪烁，`localStorage` 持久化并跨窗同步 | 与 `styles.css` 家族 token 对齐，不引入 React / CSS Modules / i18next 依赖；语言组诚实标注当前仅中文，不摆半翻译开关 |
 | 6 | 维持 macOS 分层图标链路由 `scripts/apply-macos-app-icon.sh` 注入 | 继续遵守本仓库图标约定（全 PNG icns + `AppIcon.icon` + `Assets.car`） |
 
-### 明确不做
+### 明确不做（W1/W2 范围内）
 
-- 不导入外部 zip Skill、不在 Warden 内执行随包脚本或生成审查报告 —— 这类工作台职责不属于本产品。
-- 不新增审批 / 知识治理入口 —— Warden 的 MCP 白名单结构上就不含审批工具。
-- 不改动记忆层 MCP 工具面或契约版本 —— 保持现有只读白名单与首屏契约探测不变。
+- 不导入外部 zip Skill、不在 Warden 内执行随包脚本或生成审查报告 —— 这类工作台职责不属于本产品；B 方向中的「执行归位」也只限 Warden 自己的本地工具与确认卡，不复制 Cinder 的 zip 导入运行时。
+- 不新增审批 / 知识治理入口 —— 记忆层 MCP 白名单结构上就不含审批工具。
+- 在 B 落地前，不改动记忆层 MCP 工具面或契约版本。
+
+## 2026-12-30 独立 personal agent 架构路线（方案 B）
+
+> 状态：Accepted（2026-12-30），B1、B2、B3 已落地。范围仅 Warden 仓库。
+> 定位升级：从「Cinder 的 copilot」升级为 **独立的 personal agent on desktop** —— 会话与执行归 Warden 自己，Cinder 降级为**可选记忆源**，不再是地基。
+> 上一节「明确不做」中「不改动记忆层 MCP 契约」一条在 B 落地后由本节取代；其余边界不变。
+
+### 架构边界
+
+| 归属 | Warden 自己拥有 | 可选外部插件 |
+|---|---|---|
+| 会话线程与消息 | 本地 store，单一真值 | 可选同步到共享记忆（`repotory_chat` 退为适配器） |
+| 记忆与上下文 | 本地对话历史、watchlist（`repos.json`）、本地只读工具结果 | `MemoryProvider` 实现之一：Cinder MCP（只读 16 工具）；未来可接别的源 |
+| 执行与治理 | provider 管理、13 个 `warden_*` 工具白名单、命令确认卡、三份审计日志 | 无 |
+| 启动与首屏 | 无 Cinder 也能完整开机并工作 | 未连接时状态条明示「仅本地模式」，不再显示外部 contract version |
+
+### B1 · 回收会话归属（已落地）
+
+| # | Todo | 验收 |
+|---|---|---|
+| 1 | Warden 本地 store 承载主题与消息（含 `path` 仓库归属、标题、时间戳、来源标记），与 `repos.json` 同目录 | 共享主题不再依赖 `repotory_chat` 存在；`set_path` 不再触发跨仓契约升级 |
+| 2 | `repotory_chat` 退为「可选同步适配器」：连上 Cinder 时才同步，失败只记审计、不阻塞对话 | 断网 / 未装 `repotory-mcp` 时聊天、历史、仓库归属全部可用 |
+| 3 | 旧共享主题迁移：首次启动时把既有 Cinder 主题读回本地 store，只导入一次、不回写覆盖 | 升级后历史不丢，不产生第二份分叉 |
+
+### B2 · `MemoryProvider` 抽象与启动降级（已落地）
+
+| # | Todo | 验收 |
+|---|---|---|
+| 4 | 定义 `MemoryProvider` trait：上下文摘要、记忆检索、统计/指标、交接；`CinderMcpProvider` 是第一个实现 | 记忆能力通过 trait 调用，业务代码不直接依赖 MCP 工具名 |
+| 5 | `init.rs` 从「必须有 `repotory-mcp`」改为「探测可选 provider」；首屏不再报 Cinder contract version | 无 Cinder 仍可启动，状态条明示「仅本地模式」 |
+| 6 | 提示词里的记忆段按 provider 是否可用装配，不可用时显式声明而非静默省略 | 与 product.md「上下文装配失败绝不静默」一致 |
+
+### B3 · 执行与技能归位（已落地）
+
+| # | Todo | 验收 |
+|---|---|---|
+| 7 | 在既有工具白名单与命令确认卡之上，沉淀 Warden 自己的技能/流程执行面（本地格式，不复制 Cinder 的 zip 导入运行时） | 复用现有审批闸门与 exec/knowledge/handoff 审计，不新增第二套权限模型 |
+| 8 | 明确与 Cinder 工作台的分工：Cinder 管记忆与治理、Warden 管执行与个人会话 | 两边不重复实现同一套导入器或审批 UI |
+
+### 不变项
+
+- 桌宠仍是常驻清醒的轻量机器人，无睡觉状态；0.6.0 的 Markdown 渲染、DSH 排版、四组外观与伴侣窗全部保留。
+- 审批权仍在人手里：本地工具继续走白名单 + 调用前确认卡，不因独立化而放宽。
+- 图标链路与发版约定不变。

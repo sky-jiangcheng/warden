@@ -480,8 +480,52 @@ window has landed too**; **the exact shape is still decided by user feedback**.
 | 5 | Add `data-palette` (Nightwatch Teal / Graphite Blue), `data-density` (comfortable / compact), and three-state mode buttons; `public/prepaint.js` applies them before paint, `localStorage` persists and syncs across windows | Aligned with `styles.css` family tokens; no React / CSS Modules / i18next; the language group honestly states Chinese-only instead of showing a half-translated switch |
 | 6 | Keep the macOS layered icon pipeline driven by `scripts/apply-macos-app-icon.sh` | Continue this repo's icon contract (all-PNG icns + `AppIcon.icon` + `Assets.car`) |
 
-### Explicitly out of scope
+### Explicitly out of scope (W1/W2 scope)
 
-- Do not import external zip Skills, execute bundled scripts, or generate review reports inside Warden — that is workbench territory, not this product.
-- Do not add approval or knowledge-governance entries — Warden's MCP allowlist structurally excludes approval tools.
-- Do not change the memory-layer MCP tool surface or contract version — keep the existing read-only allowlist and first-screen contract probe unchanged.
+- Do not import external zip Skills, execute bundled scripts, or generate review reports inside Warden — that is workbench territory, not this product. Under direction B, "execution ownership" covers only Warden's own local tools and confirmation cards, never a copy of Cinder's zip import runtime.
+- Do not add approval or knowledge-governance entries — the memory-layer MCP allowlist structurally excludes approval tools.
+- Until direction B lands, do not change the memory-layer MCP tool surface or contract version.
+
+## 2026-12-30 Independent personal agent architecture (direction B)
+
+> Status: Accepted (2026-12-30), B1, B2 and B3 landed. Scope: Warden repository only.
+> Positioning upgrade: from "Cinder's copilot" to an **independent personal agent on desktop** — Warden owns its conversations and execution; Cinder becomes an **optional memory source**, no longer the foundation.
+> In the previous section, "do not change the memory-layer MCP contract" is superseded by this section once B lands; all other boundaries stay.
+
+### Architecture boundary
+
+| Area | Owned by Warden | Optional external plugin |
+|---|---|---|
+| Conversation threads & messages | Local store, single source of truth (including `path` repository scope, title, timestamps, source tags) | Optional sync to shared memory (`repotory_chat` becomes an adapter) |
+| Memory & context | Local chat history, watchlist (`repos.json`), local read-only tool results | One `MemoryProvider` implementation: Cinder MCP (read-only 16 tools); other sources possible later |
+| Execution & governance | Provider management, 13 `warden_*` tool allowlist, command confirmation cards, three audit logs | None |
+| Launch & first screen | Boots and works fully without Cinder | When disconnected, status bar says "local-only mode" and no longer shows an external contract version |
+
+### B1 · Reclaim conversation ownership (landed)
+
+| # | Todo | Acceptance |
+|---|---|---|
+| 1 | Warden's local store holds topics and messages (including `path` repository scope, title, timestamps, source tags), alongside `repos.json` | Shared topics no longer require `repotory_chat`; `set_path` no longer triggers cross-repo contract bumps |
+| 2 | `repotory_chat` becomes an optional sync adapter: sync only when Cinder is connected; failure is audited, never blocks chat | Chat, history and repository scope all work without `repotory-mcp` installed |
+| 3 | Migrate existing shared topics: on first launch, read Cinder's topics into the local store once, without writing back | No history lost on upgrade, no forked second copy |
+
+### B2 · `MemoryProvider` abstraction and startup degradation (landed)
+
+| # | Todo | Acceptance |
+|---|---|---|
+| 4 | Define `MemoryProvider` trait: context summary, memory search, metrics, handoff; `CinderMcpProvider` is the first implementation | Business code calls the trait, not MCP tool names directly |
+| 5 | `init.rs` switches from "requires `repotory-mcp`" to "probe optional provider"; the first screen no longer reports Cinder's contract version | Boots without Cinder, status bar honestly states "local-only mode" |
+| 6 | The memory section of the system prompt is assembled according to provider availability; absence is stated explicitly rather than silently omitted | Consistent with product.md's "never silently drop context assembly failures" |
+
+### B3 · Execution and skill ownership (landed)
+
+| # | Todo | Acceptance |
+|---|---|---|
+| 7 | Build Warden's own skill/flow execution surface on top of the existing tool allowlist and confirmation cards (local format, no copy of Cinder's zip import runtime) | Reuses the existing approval gate and exec/knowledge/handoff audits, no second permission model |
+| 8 | Clarify division of labour: Cinder owns memory and governance, Warden owns execution and personal conversations | Neither product duplicates the other's importer or approval UI |
+
+### Unchanged
+
+- The pet remains a light, always-awake robot with no sleeping state; 0.6.0's Markdown rendering, DSH-aligned typography, four appearance groups and companion window all stay.
+- Approval stays with the human: local tools keep the allowlist plus pre-call confirmation cards, not loosened by independence.
+- Icon pipeline and release conventions stay as they are.
