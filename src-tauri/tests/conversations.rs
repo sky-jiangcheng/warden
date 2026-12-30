@@ -4,9 +4,11 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use repotory_agent_lib::conversation_store::ConversationStore;
 use repotory_agent_lib::conversations::{self, ChatChunk, ChatRequest, GenerationState, ToolEvent};
 use repotory_agent_lib::mcp_client::{McpClient, McpSession};
 use repotory_agent_lib::providers::{Provider, ProviderConfig, ProviderStore};
+use repotory_agent_lib::skills::SkillStore;
 use serde_json::{Value, json};
 
 const THREAD: &str = "10000000-0000-4000-8000-000000000001";
@@ -21,10 +23,6 @@ static NEXT: AtomicU64 = AtomicU64::new(0);
 /// out loud turns a mystery env-var panic into the command that fixes it.
 const TEST_FEATURES_HINT: &str =
     "the end-to-end fixtures were not built — run `cargo test --features test-fixtures`";
-
-async fn session(mode: &str) -> McpSession {
-    session_env(mode, &[]).await
-}
 
 /// Like `session`, with extra environment variables handed to the fake
 /// server — per-fixture paths (the handoff log) cannot travel through the
@@ -45,6 +43,8 @@ struct Fixture {
     session: McpSession,
     state: GenerationState,
     store: ProviderStore,
+    local: ConversationStore,
+    skills: SkillStore,
     directory: PathBuf,
 }
 impl Fixture {
@@ -68,6 +68,8 @@ impl Fixture {
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
+        let local = ConversationStore::open(directory.join("conversations.json"));
+        let skills = SkillStore::open(directory.join("skills"));
         let store = ProviderStore::new(directory.join("providers.json"));
         store
             .save(&ProviderConfig {
@@ -97,21 +99,50 @@ impl Fixture {
             session: session_env(mode, extra).await,
             state,
             store,
+            local,
+            skills,
             directory,
         }
     }
-    async fn create(&self, id: &str, path: &str) {
-        conversations::create(&self.session, id.into(), "Topic".into(), Some(path.into()))
-            .await
+    /// Make the local store unpersistable for one test (a directory at the
+    /// store's file path), so the "reply generated but not durable" path is
+    /// exercised without relying on Cinder's mirror failing.
+    fn queue_user(&self, id: &str, content: &str) {
+        self.local
+            .append(THREAD, id, "user", content, "warden", None)
             .unwrap();
+    }
+    fn break_local_persistence(&self) {
+        let path = self.directory.join("conversations.json");
+        let _ = std::fs::remove_file(&path);
+        std::fs::create_dir_all(&path).unwrap();
+    }
+    fn repair_local_persistence(&self) {
+        let _ = std::fs::remove_dir_all(self.directory.join("conversations.json"));
+    }
+    async fn create(&self, id: &str, path: &str) {
+        conversations::create(
+            &self.local,
+            &self.session,
+            id.into(),
+            "Topic".into(),
+            Some(path.into()),
+        )
+        .await
+        .unwrap();
     }
     async fn send(&self, request: ChatRequest) -> (Result<(), String>, Vec<ChatChunk>) {
         let mut chunks = Vec::new();
-        let result =
-            conversations::send(&self.session, &self.state, &self.store, request, |chunk| {
-                chunks.push(chunk)
-            })
-            .await;
+        let result = conversations::send(
+            &self.session,
+            &self.state,
+            &self.store,
+            &self.local,
+            &self.skills,
+            request,
+            |chunk| chunks.push(chunk),
+        )
+        .await;
         (result, chunks)
     }
 
@@ -131,28 +162,34 @@ impl Fixture {
         let seen = std::sync::Arc::clone(&cards);
         let state = &self.state;
         let mut chunks = Vec::new();
-        let result = conversations::send(&self.session, state, &self.store, request, |chunk| {
-            if let Some(card) = &chunk.approval {
-                seen.lock()
-                    .unwrap()
-                    .push(serde_json::to_value(card).expect("a card serialises"));
-                let decision = if approve {
-                    conversations::Decision::Approved(None)
-                } else {
-                    conversations::Decision::Refused
-                };
-                assert!(state.decide(&card.id, decision), "the card id must be live");
-            }
-            chunks.push(chunk)
-        })
+        let result = conversations::send(
+            &self.session,
+            state,
+            &self.store,
+            &self.local,
+            &self.skills,
+            request,
+            |chunk| {
+                if let Some(card) = &chunk.approval {
+                    seen.lock()
+                        .unwrap()
+                        .push(serde_json::to_value(card).expect("a card serialises"));
+                    let decision = if approve {
+                        conversations::Decision::Approved(None)
+                    } else {
+                        conversations::Decision::Refused
+                    };
+                    assert!(state.decide(&card.id, decision), "the card id must be live");
+                }
+                chunks.push(chunk)
+            },
+        )
         .await;
         let cards = cards.lock().unwrap().clone();
         (result, chunks, cards)
     }
     async fn messages(&self) -> Vec<Value> {
-        conversations::read(&self.session, THREAD.into())
-            .await
-            .unwrap()["messages"]
+        conversations::read(&self.local, THREAD).unwrap()["messages"]
             .as_array()
             .unwrap()
             .clone()
@@ -178,6 +215,7 @@ fn request(id: &str, message: &str) -> ChatRequest {
         model: None,
         provider_id: None,
         watched: Vec::new(),
+        skills: Vec::new(),
     }
 }
 fn answer(chunks: &[ChatChunk]) -> Value {
@@ -192,13 +230,11 @@ async fn shared_operations_preserve_json_shapes() {
     let f = Fixture::new("REPOTORY_AGENT_FAKE_CHAT").await;
     f.create(THREAD, "/repo/one").await;
     f.create(OTHER, "/repo/two").await;
-    let list = conversations::list(&f.session, Some("/repo/one".into()))
-        .await
-        .unwrap();
+    let list = conversations::list(&f.local, Some("/repo/one".into())).unwrap();
     assert_eq!(list["threads"].as_array().unwrap().len(), 1);
     assert_eq!(list["threads"][0]["id"], THREAD);
     assert!(list["threads"][0]["createdAt"].is_string());
-    let renamed = conversations::rename(&f.session, THREAD.into(), "Renamed".into())
+    let renamed = conversations::rename(&f.local, &f.session, THREAD, "Renamed".into())
         .await
         .unwrap();
     assert_eq!(renamed["thread"]["title"], "Renamed");
@@ -209,19 +245,17 @@ async fn shared_operations_preserve_json_shapes() {
 async fn set_path_reattaches_and_clears_a_thread_scope() {
     let f = Fixture::new("REPOTORY_AGENT_FAKE_CHAT").await;
     // Created without a repository: the scope can be attached afterwards.
-    conversations::create(&f.session, THREAD.into(), "Topic".into(), None)
+    conversations::create(&f.local, &f.session, THREAD.into(), "Topic".into(), None)
         .await
         .unwrap();
-    let attached = conversations::set_path(&f.session, THREAD.into(), Some("/repo/one".into()))
+    let attached = conversations::set_path(&f.local, &f.session, THREAD, Some("/repo/one".into()))
         .await
         .unwrap();
     assert_eq!(attached["thread"]["path"], "/repo/one");
-    let scoped = conversations::list(&f.session, Some("/repo/one".into()))
-        .await
-        .unwrap();
+    let scoped = conversations::list(&f.local, Some("/repo/one".into())).unwrap();
     assert_eq!(scoped["threads"].as_array().unwrap().len(), 1);
     // Clearing the scope back to unscoped: absent and "" both mean clear.
-    let cleared = conversations::set_path(&f.session, THREAD.into(), None)
+    let cleared = conversations::set_path(&f.local, &f.session, THREAD, None)
         .await
         .unwrap();
     assert!(
@@ -229,9 +263,7 @@ async fn set_path_reattaches_and_clears_a_thread_scope() {
         "{:?}",
         cleared["thread"]["path"]
     );
-    let unscoped = conversations::list(&f.session, Some("/repo/one".into()))
-        .await
-        .unwrap();
+    let unscoped = conversations::list(&f.local, Some("/repo/one".into())).unwrap();
     assert!(unscoped["threads"].as_array().unwrap().is_empty());
 }
 
@@ -242,12 +274,12 @@ async fn a_title_wider_than_cinders_own_cap_is_refused_before_the_wire() {
     // must refuse at Cinder's number (service.MaxChatTitleLen = 160), not its own.
     let f = Fixture::new("REPOTORY_AGENT_FAKE_CHAT").await;
     f.create(THREAD, "/repo/one").await;
-    let err = conversations::rename(&f.session, THREAD.into(), "标".repeat(161))
+    let err = conversations::rename(&f.local, &f.session, THREAD, "标".repeat(161))
         .await
         .unwrap_err();
     assert!(err.contains("1–160"), "{err}");
     assert!(f.messages().await.is_empty());
-    let renamed = conversations::rename(&f.session, THREAD.into(), "标".repeat(160))
+    let renamed = conversations::rename(&f.local, &f.session, THREAD, "标".repeat(160))
         .await
         .unwrap();
     assert_eq!(renamed["thread"]["title"], "标".repeat(160));
@@ -303,6 +335,8 @@ async fn completed_reply_replays_without_llm_even_after_local_state_is_lost() {
         &f.session,
         &GenerationState::default(),
         &f.store,
+        &f.local,
+        &f.skills,
         request("same", "hello"),
         |c| replay.push(c),
     )
@@ -340,12 +374,15 @@ async fn provider_failure_keeps_user_and_never_fabricates_or_retries_an_answer()
 
 #[tokio::test]
 async fn assistant_save_failure_retries_only_persistence() {
-    let f = Fixture::new("REPOTORY_AGENT_FAKE_CHAT_SAVE_FAIL").await;
+    let f = Fixture::new("REPOTORY_AGENT_FAKE_CHAT").await;
     f.create(THREAD, "/one").await;
+    f.queue_user("m", "hello");
+    f.break_local_persistence();
     let (result, chunks) = f.send(request("m", "hello")).await;
     assert!(result.unwrap_err().contains("could not be saved"));
     assert!(!chunks.last().unwrap().text.is_empty());
     assert_eq!(f.messages().await.len(), 1);
+    f.repair_local_persistence();
     let (result, retry) = f.send(request("m", "hello")).await;
     result.unwrap();
     assert_eq!(retry.len(), 1);
@@ -379,20 +416,30 @@ async fn validation_fails_before_writing_a_turn_and_reports_on_channel() {
 }
 
 #[tokio::test]
-async fn missing_capabilities_and_invalid_json_are_explicit_errors() {
-    let missing = session("REPOTORY_AGENT_FAKE_MCP").await;
-    assert!(
-        conversations::list(&missing, None)
-            .await
-            .unwrap_err()
-            .contains("does not provide repotory_chat")
+async fn local_store_is_independent_of_cinder_capabilities_and_malformed_json() {
+    let store = ConversationStore::open(std::env::temp_dir().join(format!(
+        "warden-local-independent-{}.json",
+        std::process::id()
+    )));
+    store
+        .create(THREAD.into(), "本地主题".into(), None)
+        .unwrap();
+    assert_eq!(
+        conversations::list(&store, None).unwrap()["threads"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
     );
-    let malformed = session("REPOTORY_AGENT_FAKE_CHAT_BAD_JSON").await;
-    assert!(
-        conversations::list(&malformed, None)
-            .await
-            .unwrap_err()
-            .contains("invalid JSON")
+    // A malformed Cinder payload is refused at the import boundary, never
+    // corrupting the local store.
+    assert!(store.import_topic(&json!({"unexpected": true})).is_err());
+    assert_eq!(
+        conversations::list(&store, None).unwrap()["threads"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
     );
 }
 
@@ -436,13 +483,15 @@ async fn latest_500_are_ordered_and_an_aged_out_user_still_has_immutable_identit
     f.create(THREAD, "/one").await;
     f.send(request("old", "original")).await.0.unwrap();
     for index in 0..499 {
-        f.session
-            .call_tool(
-                "repotory_chat",
-                json!({"operation":"append","thread_id":THREAD,
-            "id":format!("filler-{index}"),"role":"user","content":"from IDE","source":"vscode"}),
+        f.local
+            .append(
+                THREAD,
+                &format!("filler-{index}"),
+                "user",
+                "from IDE",
+                "vscode",
+                None,
             )
-            .await
             .unwrap();
     }
     let messages = f.messages().await;
@@ -454,6 +503,8 @@ async fn latest_500_are_ordered_and_an_aged_out_user_still_has_immutable_identit
         &f.session,
         &GenerationState::default(),
         &f.store,
+        &f.local,
+        &f.skills,
         request("old", "original"),
         |c| chunks.push(c),
     )
@@ -464,6 +515,8 @@ async fn latest_500_are_ordered_and_an_aged_out_user_still_has_immutable_identit
         &f.session,
         &GenerationState::default(),
         &f.store,
+        &f.local,
+        &f.skills,
         request("old", "changed"),
         |_| {},
     )
@@ -473,16 +526,18 @@ async fn latest_500_are_ordered_and_an_aged_out_user_still_has_immutable_identit
 }
 
 #[tokio::test]
-async fn missing_shared_chat_does_not_silently_fall_back_to_single_turn() {
+async fn missing_shared_chat_keeps_full_local_conversation_history() {
+    // Direction B: repotory_chat is optional, so a session without it still
+    // generates, persists both turns locally, and can replay the answer.
     let f = Fixture::new("REPOTORY_AGENT_FAKE_MCP").await;
+    f.create(THREAD, "/one").await;
     let (result, chunks) = f.send(request("m", "hello")).await;
-    assert!(
-        result
-            .unwrap_err()
-            .contains("does not provide repotory_chat")
-    );
-    let last = chunks.last().unwrap();
-    assert!(last.done && last.error.is_some() && last.text.is_empty());
+    result.unwrap();
+    assert!(chunks.last().unwrap().done && chunks.last().unwrap().error.is_none());
+    let messages = f.messages().await;
+    assert_eq!(messages.len(), 2);
+    assert_eq!(messages[0]["id"], "m");
+    assert_eq!(messages[1]["id"], "m-reply");
 }
 
 #[tokio::test]
@@ -1046,13 +1101,14 @@ async fn a_retried_save_still_earns_its_checkpoint() {
         NEXT.fetch_add(1, Ordering::Relaxed)
     ));
     let f = Fixture::with_server_env(
-        "REPOTORY_AGENT_FAKE_CHAT_SAVE_FAIL",
+        "REPOTORY_AGENT_FAKE_CHAT",
         &[("REPOTORY_AGENT_FAKE_HANDOFF_LOG", log.to_str().unwrap())],
     )
     .await;
     f.create(THREAD, repo.to_str().unwrap()).await;
-
-    // First send: the generation succeeds, the append fails — the reply is
+    f.queue_user("h4", "summarise my change");
+    f.break_local_persistence();
+    // First send: the generation succeeds, the local append fails — the reply is
     // not durable, so no checkpoint may exist yet.
     let (result, _) = f.send(request("h4", "summarise my change")).await;
     assert!(result.unwrap_err().contains("could not be saved"));
@@ -1063,6 +1119,7 @@ async fn a_retried_save_still_earns_its_checkpoint() {
     );
 
     // The resend persists the cached answer and NOW earns the checkpoint.
+    f.repair_local_persistence();
     let (result, _) = f.send(request("h4", "summarise my change")).await;
     result.expect("resend");
     let records = read_jsonl(&log);
@@ -1509,4 +1566,23 @@ async fn an_unexpected_knowledge_shape_is_a_problem_not_an_empty_list() {
     // `connected` stays true: the server DID answer, so "install Cinder"
     // would be the wrong advice.
     assert!(panels.knowledge.connected);
+}
+
+#[tokio::test]
+async fn a_selected_local_skill_is_loaded_without_new_permissions() {
+    let f = Fixture::new("REPOTORY_AGENT_FAKE_CHAT").await;
+    f.create(THREAD, "/one").await;
+    let dir = f.directory.join("skills").join("my-skill");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("SKILL.md"),
+        "---\nname: my-skill\ndescription: A short workflow.\n---\n\n# Steps\n\n1. Inspect.\n",
+    )
+    .unwrap();
+    assert!(f.skills.context(&["my-skill".into()]).contains("# Steps"));
+    let mut req = request("m", "hello");
+    req.skills = vec!["my-skill".into()];
+    let (result, chunks) = f.send(req).await;
+    result.unwrap();
+    assert!(chunks.last().unwrap().done && chunks.last().unwrap().error.is_none());
 }

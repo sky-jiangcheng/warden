@@ -1,6 +1,6 @@
-//! Shared conversations are Cinder MCP data, never a second local database.
-//! Only the originating Warden window receives token deltas. Other clients
-//! poll `read` for completed messages; there is no cross-IDE token stream.
+//! Conversation orchestration: Warden owns the messages locally, while a
+//! pluggable `MemoryProvider` supplies the optional memory face.
+//! Only the originating Warden window receives token deltas.
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -8,15 +8,11 @@ use std::sync::{Arc, Mutex};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::llm::{
-    ChatMessage, LlmClient, ToolCallFunction, ToolCallOut, ToolFunctionSpec, ToolSpec,
-};
+use crate::llm::{ChatMessage, LlmClient, ToolCallFunction, ToolCallOut, ToolSpec};
 use crate::mcp_client::McpSession;
 pub use crate::provider_commands::{ChatChunk, ToolEvent};
 use crate::providers::ProviderStore;
 
-// Capability bindings, not a substitute for the server's tools/list.
-const CHAT_TOOL: &str = "repotory_chat";
 // The evidence-backed ask: Cinder retrieves, then answers WITH the sources it
 // used. Offered to the model because product.md's memory-layer contract names
 // it for the agent, and because a synthesised answer with citations is not
@@ -46,11 +42,6 @@ const ASK_HISTORY_TURNS: usize = 8;
 // user was doing, the tail is history the model can ask for if it wants it.
 // Truncation is announced in the text so the model knows it holds a head.
 const MEMORY_BRIEFING_CHARS: usize = 2_400;
-// Must equal Cinder's `service.MaxChatTitleLen`. A local cap looser than the
-// server's is worse than none: the title looks valid here and then fails there
-// with a message the user cannot act on.
-const MAX_TITLE_CHARS: usize = 160;
-
 // The tools the model may call: the memory layer's read-only face, filtered
 // from the server's own tools/list at call time. A whitelist is a capability
 // GRANT, not a contract copy — it names what Warden is willing to let the
@@ -95,46 +86,23 @@ const MAX_TOOL_ROUNDS: usize = 5;
 /// separate on purpose: `repotory_*` is the memory layer's surface (schemas
 /// verbatim from the server), `warden_*` is this product's own, and
 /// confusing them would be confusing a contract copy with a contract.
-async fn model_tools(session: &McpSession, local: bool) -> Result<Vec<ToolSpec>, String> {
-    let (_, tools) = session
-        .ensure()
-        .await
-        .map_err(|e| format!("Cinder MCP unavailable: {e}"))?;
-    let mut specs: Vec<ToolSpec> = tools
-        .iter()
-        .filter(|tool| MODEL_TOOLS.contains(&tool.name.as_str()))
-        .map(|tool| ToolSpec {
-            kind: "function".to_string(),
-            function: ToolFunctionSpec {
-                name: tool.name.clone(),
-                description: tool.description.clone(),
-                parameters: tool.input_schema.clone(),
-            },
-        })
-        .collect();
+async fn model_tools<P: crate::memory_provider::MemoryProvider>(
+    provider: &P,
+    local: bool,
+) -> Result<Vec<ToolSpec>, String> {
+    let mut specs = provider.tool_specs().await?;
     // The knowledge writes ride with the read-only face: their schemas still
-    // come verbatim from the server, but the description gets one line that
+    // come verbatim from the provider, but the description gets one line that
     // tells the model every call is confirmed by the user first. That is a
     // capability note, not a rewrite of the server's contract.
-    specs.extend(
-        tools
-            .iter()
-            .filter(|tool| KNOWLEDGE_WRITE_TOOLS.contains(&tool.name.as_str()))
-            .map(|tool| {
-                let description = format!(
-                    "{} This call writes into long-term knowledge and is CONFIRMED BY THE USER before it runs; propose it when it is what the user asked for.",
-                    tool.description
-                );
-                ToolSpec {
-                    kind: "function".to_string(),
-                    function: ToolFunctionSpec {
-                        name: tool.name.clone(),
-                        description,
-                        parameters: tool.input_schema.clone(),
-                    },
-                }
-            }),
-    );
+    for spec in &mut specs {
+        if KNOWLEDGE_WRITE_TOOLS.contains(&spec.function.name.as_str()) {
+            spec.function.description = format!(
+                "{} This call writes into long-term knowledge and is CONFIRMED BY THE USER before it runs; propose it when it is what the user asked for.",
+                spec.function.description
+            );
+        }
+    }
     if local {
         specs.extend(crate::exec::tool_specs());
         // The write/build set rides with the read-only face because both
@@ -281,8 +249,8 @@ struct GenerationScope {
 /// the UI). The local branch runs blocking children on the blocking pool:
 /// this path is an async command and a wedged git must not occupy a tokio
 /// worker.
-async fn route_tool(
-    session: &McpSession,
+async fn route_tool<P: crate::memory_provider::MemoryProvider>(
+    provider: &P,
     state: &GenerationState,
     name: &str,
     arguments: Value,
@@ -449,7 +417,7 @@ async fn route_tool(
                 // the audit says which one ran.
                 let revised = approved.is_some();
                 let executed_arguments = approved.unwrap_or_else(|| arguments.clone());
-                let result = call_model_tool(session, name, executed_arguments.clone()).await;
+                let result = provider.call(name, executed_arguments.clone()).await;
                 state.knowledge_audit.record(&knowledge_audit_entry(
                     at,
                     name,
@@ -512,7 +480,7 @@ async fn route_tool(
         // The server's answer travels to the model verbatim — prose from
         // repotory_context, JSON from the rest. The model reads both; a
         // client-side parse would reject the prose contract outright.
-        return match call_model_tool(session, name, arguments).await {
+        return match provider.call(name, arguments).await {
             // No `output`: an MCP answer is already in the model's tool
             // result, and copying it here would put the same text in two
             // places that can drift.
@@ -748,53 +716,6 @@ fn branch_answer(name: &str, text: String, ok: bool) -> ExecutedBranch {
     }
 }
 
-/// Runs one `repotory_chat` operation and parses its answer.
-///
-/// The chat path is the one place a JSON object IS the contract: every
-/// operation's answer is read by field (`threads`, `thread.id`, `messages`),
-/// so anything else is a broken server and must fail loudly.
-async fn call(session: &McpSession, name: &str, arguments: Value) -> Result<Value, String> {
-    let text = call_text(session, name, arguments).await?;
-    let value: Value = serde_json::from_str(&text)
-        .map_err(|e| format!("Cinder {name} returned invalid JSON: {e}"))?;
-    // An object OR an array — never a bare scalar. The shape is the server's
-    // business, not ours: `repotory_projects_list` answers with a JSON array,
-    // and its own comment says an empty list must serialise as `[]`, not
-    // `null`. Requiring an object here rejected that contract outright, and
-    // the model then read a client-side error as a broken Cinder. A scalar is
-    // still refused: neither the chat path (which reads `threads`) nor the
-    // model (which reads records) can do anything with `"ok"`.
-    if !value.is_object() && !value.is_array() {
-        return Err(format!("Cinder {name} must return a JSON object or array"));
-    }
-    Ok(value)
-}
-
-/// Calls one model-facing tool and hands the answer to the model as text.
-///
-/// The server's tool face is NOT one JSON contract — it is per-tool, and
-/// inventing a client-side shape for it is how "healthy Cinder" turns into
-/// a string of client errors the model can only misread:
-///
-///   * `repotory_context` answers with a PLAIN-TEXT briefing (its handler
-///     returns `BuildProjectContext(res) string`), and argument-validation
-///     refusals on several tools are plain sentences too;
-///   * `repotory_projects_list` answers with a JSON ARRAY;
-///   * the rest answer with JSON objects.
-///
-/// So the text travels to the model verbatim — it reads prose and JSON
-/// alike, and it is the one consumer that can. Parsing here would either
-/// reject the plain-text contract (this bug, twice) or rewrite the server's
-/// answer, which the thin-client rule already forbids for tool lists and
-/// versions.
-async fn call_model_tool(
-    session: &McpSession,
-    name: &str,
-    arguments: Value,
-) -> Result<String, String> {
-    call_text(session, name, arguments).await
-}
-
 /// The transport both paths share: ensure, advertise-check, call, evict.
 pub(crate) async fn call_text(
     session: &McpSession,
@@ -835,15 +756,14 @@ pub(crate) async fn call_text(
 /// * **No JSON parsing.** `repotory_context` answers in prose (its handler
 ///   returns a string); the same verbatim rule that governs model tool
 ///   answers governs this one.
-async fn memory_briefing(
-    session: &McpSession,
+async fn memory_briefing<P: crate::memory_provider::MemoryProvider>(
+    provider: &P,
     repository: Option<&str>,
 ) -> Result<Option<String>, String> {
     let Some(path) = repository.filter(|path| !path.trim().is_empty()) else {
         return Ok(None);
     };
-    let answer = call_text(session, "repotory_context", json!({ "path": path })).await;
-    let text = answer?;
+    let text = provider.context(path).await?;
     let text = text.trim();
     if text.is_empty() {
         return Ok(None);
@@ -927,109 +847,65 @@ fn nonempty(value: &str, name: &str, max: usize) -> Result<(), String> {
     Ok(())
 }
 
-pub async fn list(session: &McpSession, path: Option<String>) -> Result<Value, String> {
-    let value = call(session, CHAT_TOOL, json!({"operation":"list", "path":path})).await?;
-    if !value["threads"].is_array() {
-        return Err("Cinder chat list is missing threads".into());
-    }
-    Ok(value)
+/// Direction B: topic CRUD is owned by Warden's local store. Cinder is a
+/// best-effort mirror via `cinder_sync`, never a prerequisite.
+pub fn list(
+    local: &crate::conversation_store::ConversationStore,
+    path: Option<String>,
+) -> Result<Value, String> {
+    local.list(path)
 }
 
 pub async fn create(
+    local: &crate::conversation_store::ConversationStore,
     session: &McpSession,
     id: String,
     title: String,
     path: Option<String>,
 ) -> Result<Value, String> {
-    let valid_uuid = id.len() == 36
-        && id.bytes().enumerate().all(|(i, c)| {
-            if [8, 13, 18, 23].contains(&i) {
-                c == b'-'
-            } else {
-                c.is_ascii_hexdigit()
-            }
-        });
-    if !valid_uuid {
-        return Err("conversation id must be a UUID supplied by the caller".into());
-    }
-    nonempty(&title, "title", MAX_TITLE_CHARS)?;
-    // `path` is optional in the current contract (absent or "" = unscoped), but
-    // an older `repotory-mcp` on the user's machine still required the key.
-    // Sending "" is understood by both versions, so an unscoped conversation
-    // works against either — the same reason the two IDE clients do it.
-    let value = call(
+    let value = local.create(id.clone(), title.clone(), path.clone())?;
+    crate::cinder_sync::mirror(
         session,
-        CHAT_TOOL,
-        json!({"operation":"create", "id":id, "title":title, "path": path.unwrap_or_default()}),
+        json!({"operation":"create", "id":id, "title":title, "path":path.unwrap_or_default()}),
     )
-    .await?;
-    check_thread(&value, &id)?;
+    .await;
     Ok(value)
 }
 
-fn check_thread(value: &Value, id: &str) -> Result<(), String> {
-    if value["thread"]["id"].as_str() != Some(id) {
-        return Err("Cinder returned a different or missing conversation".into());
-    }
-    Ok(())
-}
-
-pub async fn read(session: &McpSession, thread_id: String) -> Result<Value, String> {
-    nonempty(&thread_id, "threadId", 200)?;
-    let mut value = call(
-        session,
-        CHAT_TOOL,
-        json!({"operation":"read", "thread_id":thread_id}),
-    )
-    .await?;
-    check_thread(&value, &thread_id)?;
-    let messages = value["messages"]
-        .as_array_mut()
-        .ok_or("Cinder chat read is missing messages")?;
-    if messages.len() > 500 {
-        messages.drain(..messages.len() - 500);
-    }
-    Ok(value)
+pub fn read(
+    local: &crate::conversation_store::ConversationStore,
+    thread_id: &str,
+) -> Result<Value, String> {
+    local.read(thread_id)
 }
 
 pub async fn rename(
+    local: &crate::conversation_store::ConversationStore,
     session: &McpSession,
-    thread_id: String,
+    thread_id: &str,
     title: String,
 ) -> Result<Value, String> {
-    nonempty(&thread_id, "threadId", 200)?;
-    nonempty(&title, "title", MAX_TITLE_CHARS)?;
-    let value = call(
+    let value = local.rename(thread_id, title.clone())?;
+    crate::cinder_sync::mirror(
         session,
-        CHAT_TOOL,
         json!({"operation":"rename", "thread_id":thread_id, "title":title}),
     )
-    .await?;
-    check_thread(&value, &thread_id)?;
+    .await;
     Ok(value)
 }
 
-/// Re-attach an existing thread to a repository, or clear it back to unscoped.
-///
-/// The scope used to be fixed at thread creation; this is the post-creation
-/// re-attach path: a thread created without a repository can still be scoped
-/// afterwards, and a scope can be cleared the same way. Same optional-path rule
-/// as `create`:
-/// absent and "" both clear the scope; the server validates the absolute-path
-/// shape.
 pub async fn set_path(
+    local: &crate::conversation_store::ConversationStore,
     session: &McpSession,
-    thread_id: String,
+    thread_id: &str,
     path: Option<String>,
 ) -> Result<Value, String> {
-    nonempty(&thread_id, "threadId", 200)?;
-    let value = call(
+    let value = local.set_path(thread_id, path.clone())?;
+    crate::cinder_sync::mirror(
         session,
-        CHAT_TOOL,
         json!({"operation":"set_path", "thread_id":thread_id, "path":path.unwrap_or_default()}),
     )
-    .await?;
-    check_thread(&value, &thread_id)?;
+    .await;
     Ok(value)
 }
 
@@ -1045,30 +921,25 @@ struct Message {
 }
 
 async fn append(
+    local: &crate::conversation_store::ConversationStore,
     session: &McpSession,
     thread: &str,
     id: &str,
     role: &str,
     content: &str,
     reply_to: Option<&str>,
-) -> Result<Message, String> {
-    let value = call(
+) -> Result<crate::conversation_store::Message, String> {
+    let value = local.append(thread, id, role, content, "warden", reply_to)?;
+    let message: crate::conversation_store::Message =
+        serde_json::from_value(value["message"].clone())
+            .map_err(|e| format!("invalid local message: {e}"))?;
+    // Best-effort mirror; a missing Cinder never fails the local write.
+    crate::cinder_sync::mirror(
         session,
-        CHAT_TOOL,
         json!({"operation":"append", "thread_id":thread,
         "id":id, "role":role, "content":content, "source":"warden", "reply_to":reply_to}),
     )
-    .await?;
-    let message: Message = serde_json::from_value(value["message"].clone())
-        .map_err(|e| format!("invalid Cinder message: {e}"))?;
-    if message.id != id
-        || message.role != role
-        || message.content != content
-        || message.source != "warden"
-        || message.reply_to.as_deref() != reply_to
-    {
-        return Err("messageId already belongs to a different immutable message".into());
-    }
+    .await;
     Ok(message)
 }
 
@@ -1113,6 +984,8 @@ pub struct ChatRequest {
     /// disk scan. Read-only here: the command layer passes what RepoStore
     /// holds at the moment the request starts.
     pub watched: Vec<String>,
+    /// Names of locally installed skills selected for this turn (B3).
+    pub skills: Vec<String>,
 }
 
 #[derive(Clone)]
@@ -1338,6 +1211,8 @@ pub async fn send(
     session: &McpSession,
     state: &GenerationState,
     store: &ProviderStore,
+    local: &crate::conversation_store::ConversationStore,
+    skills: &crate::skills::SkillStore,
     request: ChatRequest,
     emit: impl FnMut(ChatChunk),
 ) -> Result<(), String> {
@@ -1345,6 +1220,8 @@ pub async fn send(
         session,
         state,
         store,
+        local,
+        skills,
         request,
         emit,
         Arc::new(AtomicBool::new(false)),
@@ -1355,17 +1232,20 @@ pub async fn send(
 /// The IPC command uses this variant so a disconnected webview stops the
 /// generation: when `cancel` is set the stream loop breaks, no answer is
 /// persisted, and the error travels back through the final ChatChunk.
+#[allow(clippy::too_many_arguments)]
 pub async fn send_with_cancel(
     session: &McpSession,
     state: &GenerationState,
     store: &ProviderStore,
+    local: &crate::conversation_store::ConversationStore,
+    skills: &crate::skills::SkillStore,
     request: ChatRequest,
     mut emit: impl FnMut(ChatChunk),
     cancel: Arc<AtomicBool>,
 ) -> Result<(), String> {
     let mut text = String::new();
     let outcome = send_inner(
-        session, state, store, &request, &mut text, &mut emit, &cancel,
+        session, state, store, local, skills, &request, &mut text, &mut emit, &cancel,
     )
     .await;
     emit(ChatChunk {
@@ -1388,10 +1268,13 @@ pub async fn send_with_cancel(
 /// contract is made of: nothing is written to the thread before a replay is
 /// ruled out, the interrupted marker lands before the first paid request,
 /// and the checkpoint is written only after the reply is durable.
+#[allow(clippy::too_many_arguments)]
 async fn send_inner(
     session: &McpSession,
     state: &GenerationState,
     store: &ProviderStore,
+    local: &crate::conversation_store::ConversationStore,
+    skills: &crate::skills::SkillStore,
     request: &ChatRequest,
     text: &mut String,
     emit: &mut impl FnMut(ChatChunk),
@@ -1400,11 +1283,16 @@ async fn send_inner(
     // Validation comes BEFORE the guard: a bad request must fail with the
     // input error, not with "this thread is already generating".
     validate_request(request)?;
+    let provider = crate::memory_provider::CinderMcpProvider::new(session);
     // Held for the whole turn: two sends for one thread must not interleave.
     let _guard = state.acquire(request)?;
     let key = (request.thread_id.clone(), request.message_id.clone());
 
-    let (turn, already_durable) = match prepare_turn(session, state, store, request, text).await? {
+    let (turn, already_durable) = match prepare_turn(
+        session, &provider, state, store, local, skills, request, text,
+    )
+    .await?
+    {
         PreparedTurn::Replay {
             scope,
             thread_path,
@@ -1426,7 +1314,7 @@ async fn send_inner(
 
             let outcome = stream_rounds(
                 &Round {
-                    session,
+                    provider: &provider,
                     state,
                     client: &client,
                     model: &model,
@@ -1458,7 +1346,7 @@ async fn send_inner(
     // append and no second checkpoint. Every other path — fresh generation and
     // a replay of an attempt whose save failed — still owes both.
     if !already_durable && let Some(thread) = &request.thread_id {
-        finish_turn(session, state, request, thread, text, &turn, key).await?;
+        finish_turn(session, state, local, request, thread, text, &turn, key).await?;
     }
     Ok(())
 }
@@ -1512,8 +1400,8 @@ struct TurnScope {
 }
 
 /// Everything one streaming generation reads that does not change per round.
-struct Round<'a> {
-    session: &'a McpSession,
+struct Round<'a, P: crate::memory_provider::MemoryProvider> {
+    provider: &'a P,
     state: &'a GenerationState,
     client: &'a LlmClient,
     model: &'a str,
@@ -1534,10 +1422,14 @@ struct Round<'a> {
 /// in-process dedup map, the thread's immutable ids, and — for a fresh turn —
 /// the provider configuration and the history the model will see. `text` is
 /// filled here only on a replay.
-async fn prepare_turn(
+#[allow(clippy::too_many_arguments)]
+async fn prepare_turn<P: crate::memory_provider::MemoryProvider>(
     session: &McpSession,
+    provider: &P,
     state: &GenerationState,
     store: &ProviderStore,
+    local: &crate::conversation_store::ConversationStore,
+    skills: &crate::skills::SkillStore,
     request: &ChatRequest,
     text: &mut String,
 ) -> Result<PreparedTurn, String> {
@@ -1558,7 +1450,7 @@ async fn prepare_turn(
     // Validate configuration before writing a new user turn. A completed reply
     // can still be replayed after its provider was removed.
     if let Some(thread) = &request.thread_id {
-        let value = read(session, thread.clone()).await?;
+        let value = read(local, thread)?;
         let messages: Vec<Message> = serde_json::from_value(value["messages"].clone())
             .map_err(|e| format!("invalid Cinder history: {e}"))?;
         if let Some(user) = messages.iter().find(|m| m.id == request.message_id)
@@ -1581,6 +1473,7 @@ async fn prepare_turn(
             // identity rather than replaying an answer for changed input.
             if !messages.iter().any(|m| m.id == request.message_id) {
                 append(
+                    local,
                     session,
                     thread,
                     &request.message_id,
@@ -1630,6 +1523,7 @@ async fn prepare_turn(
     let mut ask_history: Vec<Value> = Vec::new();
     let (messages, tools) = if let Some(thread) = &request.thread_id {
         append(
+            local,
             session,
             thread,
             &request.message_id,
@@ -1638,9 +1532,9 @@ async fn prepare_turn(
             None,
         )
         .await?;
-        // Read AFTER append: these are the server's actual ordered messages,
-        // not an optimistic local transcript or another topic's history.
-        let value = read(session, thread.clone()).await?;
+        // Read AFTER append: the local store's actual ordered messages,
+        // not an optimistic in-memory transcript.
+        let value = read(local, thread)?;
         let history: Vec<Message> = serde_json::from_value(value["messages"].clone())
             .map_err(|e| format!("invalid Cinder history: {e}"))?;
         let mut context = context(&history, &request.message_id)?;
@@ -1661,7 +1555,7 @@ async fn prepare_turn(
             .filter(|path| !path.trim().is_empty())
             .map(|path| path.to_string());
         thread_path = repository.clone();
-        let tools = model_tools(session, repository.is_some()).await?;
+        let tools = model_tools(provider, repository.is_some()).await?;
         if !tools.is_empty() {
             // One snapshot per generation, shared by the injected prompt and
             // the reply checkpoint: what the model read and what the handoff
@@ -1686,21 +1580,26 @@ async fn prepare_turn(
                         None => Ok(None),
                     }
                 },
-                memory_briefing(session, repository.as_deref()),
+                memory_briefing(provider, repository.as_deref()),
             );
             let diff = diff?;
             let (briefing, briefing_error) = match memory {
                 Ok(text) => (text, None),
                 Err(reason) => (None, Some(reason)),
             };
+            let skill_body = skills.context(&request.skills);
             context.insert(
                 0,
-                ChatMessage::system(system_prompt(
-                    repository.as_deref(),
-                    &request.watched,
-                    briefing.as_deref(),
-                    briefing_error.as_deref(),
-                    diff.as_deref(),
+                ChatMessage::system(format!(
+                    "{}{}",
+                    system_prompt(
+                        repository.as_deref(),
+                        &request.watched,
+                        briefing.as_deref(),
+                        briefing_error.as_deref(),
+                        diff.as_deref(),
+                    ),
+                    skill_body
                 )),
             );
             scope = repository.map(|path| GenerationScope {
@@ -1727,8 +1626,8 @@ async fn prepare_turn(
 /// The generation loop: model → (tool calls → execute → feed back)×, each
 /// round streamed. The final round's text is the answer — a tool round's
 /// preamble restarts the visible text via the tool event's empty `text`.
-async fn stream_rounds(
-    round: &Round<'_>,
+async fn stream_rounds<P: crate::memory_provider::MemoryProvider>(
+    round: &Round<'_, P>,
     messages: &mut Vec<ChatMessage>,
     text: &mut String,
     emit: &mut impl FnMut(ChatChunk),
@@ -1926,7 +1825,7 @@ async fn stream_rounds(
                 command,
                 output,
             } = route_tool(
-                round.session,
+                round.provider,
                 round.state,
                 &tool_call.name,
                 arguments,
@@ -2171,9 +2070,11 @@ fn record_outcome(
 /// Order matters: the checkpoint is written only after the reply is durable —
 /// a checkpoint about a reply that failed to save would record a conversation
 /// the next session cannot read back.
+#[allow(clippy::too_many_arguments)]
 async fn finish_turn(
     session: &McpSession,
     state: &GenerationState,
+    local: &crate::conversation_store::ConversationStore,
     request: &ChatRequest,
     thread: &str,
     text: &str,
@@ -2181,6 +2082,7 @@ async fn finish_turn(
     key: (Option<String>, String),
 ) -> Result<(), String> {
     append(
+        local,
         session,
         thread,
         &format!("{}-reply", request.message_id),
@@ -2191,7 +2093,7 @@ async fn finish_turn(
     .await
     .map_err(|e| {
         format!(
-            "the answer was generated but could not be saved to Cinder; \
+            "the answer was generated but could not be saved locally; \
              resend the same messageId to retry saving: {e}"
         )
     })?;
@@ -2629,6 +2531,7 @@ diff --git a/README.md b/README.md
             model: None,
             provider_id: None,
             watched: Vec::new(),
+            skills: Vec::new(),
         };
         let guard = state.acquire(&request).unwrap();
         assert!(state.acquire(&request).is_err());

@@ -9,6 +9,8 @@
 // against a fake server. The other modules stay private: nothing outside
 // this crate has a reason to reach into them.
 mod binaries;
+mod cinder_sync;
+pub mod conversation_store;
 pub mod conversations;
 pub mod errors;
 pub mod exec;
@@ -18,10 +20,12 @@ pub mod llm;
 pub mod local_models;
 pub mod mcp_client;
 pub mod memory_layer;
+pub mod memory_provider;
 pub mod panels;
 mod provider_commands;
 pub mod providers;
 pub mod repos;
+pub mod skills;
 mod tray;
 
 use serde::Serialize;
@@ -595,6 +599,7 @@ async fn provider_test_connection(
 /// value would make the frontend wait for the whole answer, and the point
 /// of streaming is that the text appears while it is written.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 async fn chat_send<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
     channel: Channel<ChatChunk>,
@@ -603,6 +608,7 @@ async fn chat_send<R: tauri::Runtime>(
     provider_id: Option<String>,
     thread_id: Option<String>,
     message_id: String,
+    skills: Option<Vec<String>>,
 ) -> Result<(), errors::ApiError> {
     // The desk pet shows a thinking state even when the chat overlay has
     // been put away mid-answer. The event is broadcast, not tied to a window.
@@ -625,6 +631,8 @@ async fn chat_send<R: tauri::Runtime>(
         &app.state::<mcp_client::McpSession>(),
         &app.state::<conversations::GenerationState>(),
         &app.state::<ProviderStore>(),
+        &app.state::<conversation_store::ConversationStore>(),
+        &app.state::<skills::SkillStore>(),
         conversations::ChatRequest {
             message,
             model,
@@ -632,6 +640,7 @@ async fn chat_send<R: tauri::Runtime>(
             thread_id,
             message_id,
             watched,
+            skills: skills.unwrap_or_default(),
         },
         move |chunk| {
             if channel.send(chunk).is_err() {
@@ -705,11 +714,12 @@ async fn conversation_list<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
     path: Option<String>,
 ) -> Result<serde_json::Value, errors::ApiError> {
+    let local = app
+        .state::<conversation_store::ConversationStore>()
+        .list(path);
     errors::boundary(
         "conversation_list",
-        conversations::list(&app.state::<mcp_client::McpSession>(), path)
-            .await
-            .map_err(errors::ApiError::from),
+        local.map_err(errors::ApiError::from),
         None,
         None,
     )
@@ -722,11 +732,20 @@ async fn conversation_create<R: tauri::Runtime>(
     title: String,
     path: Option<String>,
 ) -> Result<serde_json::Value, errors::ApiError> {
+    let local = app.state::<conversation_store::ConversationStore>().create(
+        id.clone(),
+        title.clone(),
+        path.clone(),
+    );
+    if local.is_ok() {
+        cinder_sync::mirror(
+            &app.state::<mcp_client::McpSession>(),
+            serde_json::json!({"operation":"create", "id":id, "title":title, "path":path.unwrap_or_default()}),
+        ).await;
+    }
     errors::boundary(
         "conversation_create",
-        conversations::create(&app.state::<mcp_client::McpSession>(), id, title, path)
-            .await
-            .map_err(errors::ApiError::from),
+        local.map_err(errors::ApiError::from),
         None,
         None,
     )
@@ -737,11 +756,12 @@ async fn conversation_read<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
     thread_id: String,
 ) -> Result<serde_json::Value, errors::ApiError> {
+    let local = app
+        .state::<conversation_store::ConversationStore>()
+        .read(&thread_id);
     errors::boundary(
         "conversation_read",
-        conversations::read(&app.state::<mcp_client::McpSession>(), thread_id)
-            .await
-            .map_err(errors::ApiError::from),
+        local.map_err(errors::ApiError::from),
         None,
         None,
     )
@@ -753,11 +773,19 @@ async fn conversation_rename<R: tauri::Runtime>(
     thread_id: String,
     title: String,
 ) -> Result<serde_json::Value, errors::ApiError> {
+    let local = app
+        .state::<conversation_store::ConversationStore>()
+        .rename(&thread_id, title.clone());
+    if local.is_ok() {
+        cinder_sync::mirror(
+            &app.state::<mcp_client::McpSession>(),
+            serde_json::json!({"operation":"rename", "thread_id":thread_id, "title":title}),
+        )
+        .await;
+    }
     errors::boundary(
         "conversation_rename",
-        conversations::rename(&app.state::<mcp_client::McpSession>(), thread_id, title)
-            .await
-            .map_err(errors::ApiError::from),
+        local.map_err(errors::ApiError::from),
         None,
         None,
     )
@@ -769,14 +797,37 @@ async fn conversation_set_path<R: tauri::Runtime>(
     thread_id: String,
     path: Option<String>,
 ) -> Result<serde_json::Value, errors::ApiError> {
+    let local = app
+        .state::<conversation_store::ConversationStore>()
+        .set_path(&thread_id, path.clone());
+    if local.is_ok() {
+        cinder_sync::mirror(
+            &app.state::<mcp_client::McpSession>(),
+            serde_json::json!({"operation":"set_path", "thread_id":thread_id, "path":path.unwrap_or_default()}),
+        ).await;
+    }
     errors::boundary(
         "conversation_set_path",
-        conversations::set_path(&app.state::<mcp_client::McpSession>(), thread_id, path)
-            .await
-            .map_err(errors::ApiError::from),
+        local.map_err(errors::ApiError::from),
         None,
         None,
     )
+}
+
+/// Local Markdown skill surface (B3): list and progressive read.
+#[tauri::command]
+fn skill_list<R: tauri::Runtime>(app: tauri::AppHandle<R>) -> Vec<skills::SkillView> {
+    app.state::<skills::SkillStore>().list()
+}
+
+#[tauri::command]
+fn skill_read<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    name: String,
+) -> Result<String, errors::ApiError> {
+    app.state::<skills::SkillStore>()
+        .read(&name)
+        .map_err(errors::ApiError::from)
 }
 
 /// Answers a confirmation card: the user's yes or no for one exact command.
@@ -1132,6 +1183,22 @@ pub fn run() {
             let repo_path = config_dir.join("repos.json");
             app.manage(RepoStore::new(repo_path.clone()));
 
+            // Direction B: conversations are owned locally, beside repos.json.
+            // Cinder is an optional mirror, never a startup prerequisite.
+            app.manage(conversation_store::ConversationStore::open(
+                config_dir.join("conversations.json"),
+            ));
+            // B3: local Markdown-only skills, beside the conversation store.
+            app.manage(skills::SkillStore::open(config_dir.join("skills")));
+            let handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                cinder_sync::migrate_once(
+                    &handle.state::<mcp_client::McpSession>(),
+                    &handle.state::<conversation_store::ConversationStore>(),
+                )
+                .await;
+            });
+
             // Phase 3's execution log: beside the other app files, owner-only.
             // The state was managed before this hook ran, so the path is
             // attached here rather than passed in (AuditLog::attach is a
@@ -1187,6 +1254,8 @@ pub fn run() {
             conversation_read,
             conversation_rename,
             conversation_set_path,
+            skill_list,
+            skill_read,
             companion_show_chat,
             companion_hide_chat,
             companion_hide,

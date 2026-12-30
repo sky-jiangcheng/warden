@@ -18,6 +18,7 @@ use crate::provider_commands::config_or_default;
 use crate::providers::ProviderStore;
 
 /// A single check's outcome, for the human-readable report.
+#[derive(Debug)]
 enum Check {
     /// Green: the thing works.
     Ok(String),
@@ -109,7 +110,7 @@ pub async fn run_init() -> i32 {
     // 2. The memory layer. The same binary lookup and handshake the GUI's
     //    first screen runs — a probe that only looks for the file would
     //    say "installed" while saying nothing about whether it works.
-    report.push("记忆层", memory_check(&McpSession::default()).await);
+    report.push("记忆源", memory_check(&McpSession::default()).await);
 
     // 3. The local model. Reuses the panel's probe verbatim: four states,
     //    and the advice is the same sentence the UI would show.
@@ -136,7 +137,11 @@ impl Check {
 /// The memory-layer half of the report, with the actionable failure text
 /// the GUI's own status carries.
 async fn memory_check(session: &McpSession) -> Check {
-    match crate::memory_layer::status(session).await {
+    memory_check_for(crate::memory_layer::status(session).await)
+}
+
+fn memory_check_for(status: crate::memory_layer::MemoryLayerStatus) -> Check {
+    match status {
         status if status.connected => {
             // The contract version is the one the README's "version coupling"
             // section tells people to read — so the CLI reports it too,
@@ -153,8 +158,8 @@ async fn memory_check(session: &McpSession) -> Check {
             "已安装但没连上：{}",
             status.error.clone().unwrap_or_else(|| "未知错误".into())
         )),
-        _ => Check::Fail(
-            "未安装 repotory-mcp（记忆层服务端）。它是 Cinder 的一部分，请安装 Cinder 后重试。"
+        _ => Check::Warn(
+            "未连接可选记忆源（仅本地模式）：本地会话、历史与工具照常可用；安装 Cinder 后可接入共享记忆。"
                 .to_string(),
         ),
     }
@@ -261,6 +266,33 @@ mod tests {
         with_fail.push("a", Check::Ok("fine".to_string()));
         with_fail.push("b", Check::Fail("broken".to_string()));
         assert_eq!(with_fail.exit_code(), 1);
+    }
+
+    #[test]
+    fn an_absent_memory_provider_is_a_warning_not_a_failure() {
+        // Direction B2: Warden boots as an independent personal agent; a
+        // missing Cinder MCP must not make `init` exit non-zero.
+        let absent = crate::memory_layer::MemoryLayerStatus {
+            available: false,
+            path: None,
+            connected: false,
+            tools: Vec::new(),
+            error: None,
+            version: None,
+        };
+        let check = memory_check_for(absent);
+        assert!(matches!(check, Check::Warn(_)), "{check:?}");
+        assert!(check.text().contains("仅本地模式"));
+
+        let installed = crate::memory_layer::MemoryLayerStatus {
+            available: true,
+            path: None,
+            connected: false,
+            tools: Vec::new(),
+            error: None,
+            version: None,
+        };
+        assert!(matches!(memory_check_for(installed), Check::Warn(_)));
     }
 
     #[test]
