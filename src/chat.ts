@@ -213,7 +213,7 @@ export function initChat() {
     brand.dataset.connected = String(desktop && syncOnline);
     const status = pick<HTMLElement>("#sync-status");
     status.textContent = active.busy ? "正在回复" : active.readError ? "读取失败 · 未同步" : active.thread ? (syncOnline ? "已同步" : "未同步") : temporary(active) ? "临时对话 / 未同步" : "新主题";
-    status.title = active.thread ? "主题通过 Cinder 共享；可见时每 2.5 秒检查更新。" : "临时对话只在本窗口保留；不向模型发送历史，不会伪装成已保存。";
+    status.title = active.thread ? "主题由 Warden 本地保存；连接 Cinder 后可选择性镜像。" : "临时对话只在本窗口保留；不向模型发送历史，不会伪装成已保存。";
     pick<HTMLButtonElement>("#sync-retry").hidden = !desktop || (!active.readError && syncOnline);
     pick<HTMLElement>("#topic-title").textContent = active.title;
     const errorEl = pick<HTMLElement>("#chat-error");
@@ -236,7 +236,7 @@ export function initChat() {
     send.setAttribute("aria-label", active.busy ? "正在回复，请稍候" : "发送消息");
     pick<HTMLElement>("#chat-form").setAttribute("aria-busy", String(active.busy));
     contextSelect.disabled = !contextEditable({ busy: active.busy }) || pathBusy;
-    pick<HTMLElement>("#chat-chip").textContent = !desktop ? "预览模式" : active.busy ? busyChip(active) : !providerSelect.value ? "在设置中连接模型" : !modelSelect.value ? "请选择模型" : active.thread ? savedThreadLabel(active.path) : temporary(active) ? "临时单轮 · 退出 Warden 后不保留" : "发送后创建共享主题";
+    pick<HTMLElement>("#chat-chip").textContent = !desktop ? "预览模式" : active.busy ? busyChip(active) : !providerSelect.value ? "在设置中连接模型" : !modelSelect.value ? "请选择模型" : active.thread ? savedThreadLabel(active.path) : temporary(active) ? "临时单轮 · 退出 Warden 后不保留" : "发送后创建本地主题";
     if (active.busy && !stageTimer) {
       stageTimer = setInterval(() => { if (active === topics.get(active.key)) updateStatus(); }, 1000);
     } else if (!active.busy && stageTimer) {
@@ -380,7 +380,7 @@ export function initChat() {
       const title = document.createElement("strong");
       title.textContent = topic.title;
       const detail = document.createElement("small");
-      detail.textContent = [topic.thread ? "Cinder 共享" : "临时对话 / 未同步", topic.path?.split(/[\\/]/).pop(), topic.busy ? "回复中" : topic.draft ? "有草稿" : ""].filter(Boolean).join(" · ");
+      detail.textContent = [topic.thread ? "本地主题" : "临时对话 / 未同步", topic.path?.split(/[\\/]/).pop(), topic.busy ? "回复中" : topic.draft ? "有草稿" : ""].filter(Boolean).join(" · ");
       button.append(title, detail);
       button.addEventListener("click", () => selectTopic(topic));
       item.append(button);
@@ -455,7 +455,7 @@ export function initChat() {
       throw error;
     } finally {
       syncChecked = true;
-      pick<HTMLElement>("#topics-note").textContent = syncProblem ? `同步暂不可用，将自动重试。${syncProblem}` : "共享主题由 Cinder 同步；临时对话只保留在当前窗口。";
+      pick<HTMLElement>("#topics-note").textContent = syncProblem ? `本地主题已保存；Cinder 镜像暂不可用，将自动重试。${syncProblem}` : "主题由 Warden 本地保存；连接 Cinder 后可选择性镜像。";
       renderTopics();
       updateStatus();
     }

@@ -1060,7 +1060,9 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .btn:active { border-color: var(--text-secondary); }
 .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .btn--primary { color: var(--accent); border-color: var(--accent); }
-.field { border-color: var(--border-default); padding: 7px 9px; min-height: 30px; font-size: 12px; }
+.field { border-color: var(--border-default); padding: 7px 9px; min-height: 32px; font-size: 12px; }
+.form__buttons--split { justify-content: space-between; }
+.form__buttons-group { display: inline-flex; gap: 8px; }
 .meta { font-size: 10px; }
 .meta--error { color: var(--danger); }
 .form { gap: 12px; }
@@ -1086,7 +1088,7 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .topic-item small { display: block; margin-top: 4px; font-size: 10px; color: var(--text-tertiary); overflow-wrap: anywhere; }
 .rename-form { margin-top: 22px; border-top: 1px solid var(--border-subtle); padding-top: 18px; }
 .rename-form > label { display: block; font-size: 11px; color: var(--text-tertiary); margin-bottom: 8px; }
-.rename-form .btn { white-space: nowrap; }
+.rename-form .btn { white-space: nowrap; align-self: stretch; min-height: 32px; font-size: 12px; }
 /* The repository scope was a permanent chip inside the composer — a choice
    nobody asked for on every message. It lives in the topic sheet now, beside
    rename: both are properties of the conversation, not of the next message. */

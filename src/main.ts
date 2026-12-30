@@ -129,23 +129,25 @@ function markTabState(chip: HTMLElement): void {
   dot.dataset.state = state;
 }
 
-/// The settings page is grouped by what a block configures: 连接 / 项目 / 通用 /
+/// The settings page is grouped by what a block configures: 模型 / 项目 / 通用 /
 /// 关于, one panel visible at a time behind the tab strip. The last group visited
 /// is remembered — settings are opened to answer one question, and landing back
 /// where the user was is the whole point of grouping. An entry point that knows
-/// which block it points at (the memory banner means 连接) can land there directly.
-type SettingsTab = "connect" | "projects" | "general" | "about";
-const SETTINGS_TABS: readonly SettingsTab[] = ["connect", "projects", "general", "about"];
+/// which block it points at (the memory banner means 项目) can land there directly.
+type SettingsTab = "model" | "projects" | "general" | "about";
+const SETTINGS_TABS: readonly SettingsTab[] = ["model", "projects", "general", "about"];
 const SETTINGS_TAB_KEY = "warden-settings-tab";
 
 function readSettingsTab(): SettingsTab {
   try {
     const stored = localStorage.getItem(SETTINGS_TAB_KEY);
+    // The first tab used to be called "connect"; keep old bookmarks valid.
+    if (stored === "connect") return "model";
     if (stored && SETTINGS_TABS.includes(stored as SettingsTab)) return stored as SettingsTab;
   } catch {
     /* private mode: the group simply is not remembered */
   }
-  return "connect";
+  return "model";
 }
 
 function applySettingsTab(tab: SettingsTab): void {
@@ -170,7 +172,7 @@ function initSettingsTabs(): void {
   applySettingsTab(readSettingsTab());
   for (const button of document.querySelectorAll<HTMLButtonElement>(".settings-tab")) {
     button.addEventListener("click", () => {
-      const tab = (button.dataset.tab ?? "connect") as SettingsTab;
+      const tab = (button.dataset.tab ?? "model") as SettingsTab;
       applySettingsTab(tab);
       if (tab === "projects" && desktop) void loadCinderStarred();
     });
@@ -178,7 +180,7 @@ function initSettingsTabs(): void {
   pick<HTMLElement>("#settings-tabs").addEventListener("keydown", (event) => {
     const current = SETTINGS_TABS.indexOf(
       (document.querySelector<HTMLButtonElement>('.settings-tab[aria-selected="true"]')?.dataset.tab ??
-        "connect") as SettingsTab,
+        "model") as SettingsTab,
     );
     const steps: Record<string, number> = { ArrowRight: 1, ArrowLeft: -1 };
     let next = event.key in steps ? (current + steps[event.key] + SETTINGS_TABS.length) % SETTINGS_TABS.length : -1;
@@ -1146,7 +1148,7 @@ function main() {
   // Reuse the existing page switch and retry button; no new event is created.
   // The banner is about the memory layer, so it lands on 连接, not on whatever
   // group the user last visited.
-  pick<HTMLButtonElement>("#memory-banner-settings").addEventListener("click", () => showView("settings", "connect"));
+  pick<HTMLButtonElement>("#memory-banner-settings").addEventListener("click", () => showView("settings", "projects"));
   pick<HTMLButtonElement>("#memory-banner-retry").addEventListener("click", () => pick<HTMLButtonElement>("#memory-retry").click());
 
   pick<HTMLFormElement>("#root-form").addEventListener("submit", (event) => {
