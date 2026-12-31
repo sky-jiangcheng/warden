@@ -870,21 +870,11 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .chat__msg__meta { display: block; font-size: var(--text-micro); line-height: 1.5; color: var(--text-tertiary); margin-bottom: 6px; }
 .chat__msg--assistant .chat__msg__meta { font-family: var(--font-display); font-size: var(--text-small); color: var(--accent); }
 .chat__msg__text { white-space: pre-wrap; overflow-wrap: anywhere; }
-/* The model's inline reasoning, folded behind one row. Same disclosure shape
-   the IDE panels use; the answer below keeps the reading voice. */
-.chat__msg__think { margin: 0 0 var(--space-2); }
-.chat__msg__think > summary {
-  cursor: pointer; list-style: none;
-  color: var(--text-tertiary); font-size: var(--text-small);
-}
-.chat__msg__think > summary::-webkit-details-marker { display: none; }
-.chat__msg__think > summary::before { content: "\25B8  "; }
-.chat__msg__think[open] > summary::before { content: "\25BE  "; }
-.chat__msg__think__body {
-  margin: var(--space-1) 0 0 2px; padding-left: 10px;
-  border-left: 2px solid var(--border-default);
-  color: var(--text-tertiary); font-size: var(--text-small); line-height: 1.6;
-}
+/* Thinking notes are a quiet inline process block above the answer — no
+   disclosure, no click needed to see what the model reasoned about. */
+.think-note { margin: 0 0 var(--space-3); padding-left: 10px; border-left: 2px solid var(--border-default); }
+.think-note__label { font-size: var(--text-micro); color: var(--text-tertiary); margin-bottom: var(--space-1); }
+.think-note__body { color: var(--text-tertiary); font-size: var(--text-small); line-height: 1.6; white-space: pre-wrap; }
 /* DSH answer rhythm: 14px/24px sans with -0.01em tracking, the same voice
    Cinder's chat answers use. The serif stays on display headings only, so
    the log reads like a workbench rather than a printed page. */
@@ -1008,20 +998,18 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
    the point, so it gets monospace and full width instead of being tucked in
    a tooltip. Refuse is the quiet button, Run is the only loud one: the safe
    answer should not be the one that looks inviting. */
-/* The collapsible output panel: what the model actually read from a local
-   command. A <details> because the browser already owns that interaction
-   (keyboard, aria, open state) — rebuilding it would only add bugs. The
-   summary is one line and the body is capped, so expanding cannot push the
-   composer off screen no matter how long the output is. */
-.tool-panel { margin: 7px 0 2px; border: 1px solid var(--border-subtle, var(--border-default)); border-radius: 8px; background: var(--bg-sunken, rgba(0,0,0,.16)); overflow: hidden; }
-.tool-panel[data-ok="false"] { border-color: var(--danger-border, var(--border-default)); }
-.tool-panel__summary { cursor: pointer; padding: 6px 9px; font-size: 10px; color: var(--text-tertiary); list-style: none; user-select: none; }
-.tool-panel__summary::-webkit-details-marker { display: none; }
-.tool-panel__summary::before { content: "▸ "; }
-.tool-panel[open] .tool-panel__summary::before { content: "▾ "; }
-.tool-panel__summary:hover { color: var(--text-secondary); }
-.tool-panel__label { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
-.tool-panel__body { margin: 0; padding: 0 9px 8px; max-height: 220px; overflow: auto; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10px; line-height: 1.55; color: var(--text-secondary); white-space: pre-wrap; overflow-wrap: anywhere; }
+/* Tool process row (inline, no disclosure): the tool's action on one quiet
+   line and its literal result directly below, in the answer stream. */
+.tool-step { margin: 7px 0 2px; border: 1px solid var(--border-subtle, var(--border-default)); border-radius: 8px; background: var(--bg-sunken, rgba(0,0,0,.16)); overflow: hidden; }
+.tool-step[data-state="error"] { border-color: var(--danger-border, var(--border-default)); }
+.tool-step__row { display: flex; align-items: center; gap: 6px; padding: 6px 9px; font-size: 10px; color: var(--text-tertiary); }
+.tool-step__chip { flex: none; padding: 1px 5px; border-radius: 4px; font-family: var(--font-sans, system-ui, sans-serif); font-size: 9px; color: var(--text-secondary); background: var(--bg-hover, rgba(0,0,0,.12)); }
+.tool-step[data-state="running"] .tool-step__chip { color: var(--accent); }
+.tool-step[data-state="error"] .tool-step__chip { color: var(--danger); }
+.tool-step__label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.tool-step__body { margin: 0; padding: 0 9px 8px; max-height: 220px; overflow: auto; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10px; line-height: 1.55; color: var(--text-secondary); white-space: pre-wrap; overflow-wrap: anywhere; }
+.tool-step[data-state="error"] .tool-step__body { color: var(--danger); }
+.tool-step__body[hidden] { display: none; }
 .approval { border: 1px solid var(--border-default); border-radius: 12px; background: var(--bg-card); padding: 11px 12px 10px; margin: 0 4px 9px; box-shadow: var(--shadow-md); }
 .approval[hidden] { display: none; }
 .approval__title { margin: 0 0 7px; font-size: 11px; font-weight: 600; color: var(--text-primary); }
@@ -1435,24 +1423,6 @@ body { background: transparent; }
   font-weight: 600;
 }
 
-/* Process row (W1): a status chip, tool name and argument summary on one
-   quiet line; expanding shows the literal result or failure. */
-.tool-panel__summary { display: flex; align-items: center; gap: 6px; }
-.tool-panel__summary::before { content: "▸ "; flex: none; }
-.tool-panel[open] .tool-panel__summary::before { content: "▾ "; }
-.tool-panel__chip {
-  flex: none;
-  padding: 1px 5px;
-  border-radius: 4px;
-  font-family: var(--font-sans, system-ui, sans-serif);
-  font-size: 9px;
-  color: var(--text-secondary);
-  background: var(--bg-hover, rgba(0,0,0,.12));
-}
-.tool-panel[data-state="running"] .tool-panel__chip { color: var(--accent); }
-.tool-panel[data-state="error"] .tool-panel__chip { color: var(--danger); }
-.tool-panel__label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tool-panel[data-state="error"] .tool-panel__body { color: var(--danger); }
 .chat-error__action {
   display: inline-block;
   margin: 0 4px 8px;

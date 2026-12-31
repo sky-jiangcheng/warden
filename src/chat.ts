@@ -7,7 +7,7 @@ type Thread = { id: string; title: string; path: string | null; createdAt: strin
 type Message = { id: string; role: "user" | "assistant"; content: string; source: string; replyTo: string | null; createdAt: string; pending?: boolean; failed?: boolean };
 // A tool call belongs to one topic's reply; different threads can generate at
 // the same time, so this state cannot live in a shared closure.
-type ToolState = { name: string; done: boolean; ok?: boolean; error?: string; command?: string; output?: string; arguments?: string; open?: boolean };
+type ToolState = { name: string; done: boolean; ok?: boolean; error?: string; command?: string; output?: string; arguments?: string };
 type Topic = {
   key: string; thread: Thread | null; title: string; path: string | null;
   messages: Message[]; draft: string; busy: boolean; error: string; loaded: boolean;
@@ -278,19 +278,17 @@ export function initChat() {
       // Only the latest assistant reply carries this topic's tool state.
       const lastMessage = active.messages[active.messages.length - 1] === message;
       const tool = active.tool;
-      // The tool line is a DISCLOSURE, not a static label: when the model ran
-      // a local command, `output` holds the literal text it received, and the
-      // line becomes a button that expands exactly that -- never a re-run,
-      // because a second read could return something else and the panel would
-      // then be lying about what happened. Fields are written with
-      // textContent everywhere: command and output are untrusted.
+      // A tool call is a process row, not a disclosure: the model's action
+      // (name + one-line argument summary) and its literal result sit inline
+      // in the answer stream, written with textContent everywhere so untrusted
+      // output never becomes markup.
       const toolHere = Boolean(tool) && message.role === "assistant" && lastMessage;
       const meta = `${label}${source}${toolHere ? "" : message.failed ? " · 未完成" : ""}`;
       const metaEl = node.firstElementChild as HTMLElement;
       if (metaEl.textContent !== meta) metaEl.textContent = meta;
       const textEl = node.lastElementChild as HTMLElement;
       renderMessageText(textEl, message.content, message.role === "assistant");
-      renderToolPanel(node, textEl, toolHere ? tool : null);
+      renderToolStep(node, textEl, toolHere ? tool : null);
     }
     pick<HTMLElement>("#chat-loading").hidden = active.loaded || !active.thread;
     pick<HTMLElement>("#chat-empty").hidden = active.messages.length > 0 || !active.loaded;
@@ -299,55 +297,55 @@ export function initChat() {
     updateStatus();
   }
 
-  /// Draws the collapsible process row for one tool call: a status chip, the
-  /// tool name and the one argument that names what it looked at (full argv
-  /// for a local command, or the model's raw argument JSON when supplied).
-  /// Expanding shows the literal result or error — never a re-run.
-  function renderToolPanel(node: HTMLElement, textEl: HTMLElement, tool: ToolState | null): void {
-    const existing = node.querySelector<HTMLDetailsElement>(".tool-panel");
+  /// Draws one inline process row for a tool call: a status chip and the name
+  /// plus the one argument that identifies what it looked at, followed by the
+  /// literal result or error. No <details>, no disclosure toggle — content is
+  /// shown in the answer stream, and every untrusted string uses textContent.
+  function renderToolStep(node: HTMLElement, textEl: HTMLElement, tool: ToolState | null): void {
+    let step = node.querySelector<HTMLElement>(".tool-step");
     if (!tool) {
-      existing?.remove();
+      step?.remove();
       return;
     }
-    let panel: HTMLDetailsElement | null = existing;
-    if (!panel) {
-      panel = document.createElement("details");
-      panel.className = "tool-panel";
-      const summary = document.createElement("summary");
-      summary.className = "tool-panel__summary";
-      const chip = document.createElement("span");
-      chip.className = "tool-panel__chip";
-      const label = document.createElement("span");
-      label.className = "tool-panel__label";
-      const body = document.createElement("pre");
-      body.className = "tool-panel__body";
-      panel.append(summary, body);
-      summary.append(chip, label);
-      // Insert after the message text so it reads as part of the reply, not
-      // as something the next message owns.
-      textEl.after(panel);
-      panel.addEventListener("toggle", () => {
-        if (tool) tool.open = panel!.open;
-      });
+    if (step && (!step.querySelector(".tool-step__chip")
+      || !step.querySelector(".tool-step__label")
+      || !step.querySelector(".tool-step__body"))) {
+      step.remove();
+      step = null;
     }
-    const chip = panel.querySelector<HTMLElement>(".tool-panel__chip")!;
-    const label = panel.querySelector<HTMLElement>(".tool-panel__label")!;
-    const body = panel.querySelector<HTMLElement>(".tool-panel__body")!;
+    if (!step) {
+      step = document.createElement("div");
+      step.className = "tool-step";
+      const row = document.createElement("div");
+      row.className = "tool-step__row";
+      const chip = document.createElement("span");
+      chip.className = "tool-step__chip";
+      const label = document.createElement("span");
+      label.className = "tool-step__label";
+      const body = document.createElement("pre");
+      body.className = "tool-step__body";
+      row.append(chip, label);
+      step.append(row, body);
+      textEl.after(step);
+    }
+    const chip = step.querySelector<HTMLElement>(".tool-step__chip");
+    const label = step.querySelector<HTMLElement>(".tool-step__label");
+    const body = step.querySelector<HTMLElement>(".tool-step__body");
+    if (!chip || !label || !body) return;
     const failed = tool.done && tool.ok === false;
     const chipText = !tool.done ? "调用中…" : failed ? "失败" : "已完成";
     if (chip.textContent !== chipText) chip.textContent = chipText;
     const summaryArg = tool.command || tool.arguments || "";
-    const summaryText = summaryArg ? `${tool.name} · ${outline(summaryArg)}` : tool.name;
-    if (label.textContent !== summaryText) label.textContent = summaryText;
+    const labelText = summaryArg ? `${tool.name} · ${outline(summaryArg)}` : tool.name;
+    if (label.textContent !== labelText) label.textContent = labelText;
     const detail = failed
       ? (tool.error || tool.output || "（没有错误详情）")
       : tool.done && tool.output
         ? tool.output
-        : summaryArg;
-    const text = detail && detail.length > 0 ? detail : "（没有输出）";
-    if (body.textContent !== text) body.textContent = text;
-    if (panel.open !== Boolean(tool.open)) panel.open = Boolean(tool.open);
-    panel.dataset.state = !tool.done ? "running" : failed ? "error" : "done";
+        : "";
+    body.textContent = detail;
+    body.hidden = !detail;
+    step.dataset.state = !tool.done ? "running" : failed ? "error" : "done";
   }
 
   /// The chip's phase while a turn is in flight. Before any delta or tool
@@ -465,18 +463,9 @@ export function initChat() {
     const topic = active;
     if (!topic.thread || topic.busy) return;
     const revision = topic.revision;
+    let result: { thread: Thread; messages: Message[] };
     try {
-      const result = await invoke<{ thread: Thread; messages: Message[] }>("conversation_read", { threadId: topic.thread.id });
-      if (readIsStale({ revisionAtRequest: revision, revisionNow: topic.revision, busy: topic.busy })) return;
-      topic.thread = result.thread;
-      topic.title = result.thread.title;
-      topic.path = result.thread.path;
-      topic.messages = result.messages;
-      topic.loaded = true;
-      if (topic.readError) topic.error = "";
-      topic.readError = false;
-      if (active === topic) { syncContext(); render(); }
-      renderTopics();
+      result = await invoke<{ thread: Thread; messages: Message[] }>("conversation_read", { threadId: topic.thread.id });
     } catch (error) {
       if (readIsStale({ revisionAtRequest: revision, revisionNow: topic.revision, busy: topic.busy })) return;
       topic.readError = true;
@@ -484,6 +473,18 @@ export function initChat() {
       if (active === topic) updateStatus();
       throw error;
     }
+    // Rendering is NOT a read failure: a DOM bug must never be reported as
+    // "主题暂时无法读取", and the poll that follows would keep re-throwing it.
+    if (readIsStale({ revisionAtRequest: revision, revisionNow: topic.revision, busy: topic.busy })) return;
+    topic.thread = result.thread;
+    topic.title = result.thread.title;
+    topic.path = result.thread.path;
+    topic.messages = result.messages;
+    topic.loaded = true;
+    if (topic.readError) topic.error = "";
+    topic.readError = false;
+    if (active === topic) { syncContext(); render(); }
+    renderTopics();
   }
 
   function fillModels(models: Model[], preferred: string): void {
@@ -587,9 +588,6 @@ export function initChat() {
             command: chunk.toolCall.command,
             output: chunk.toolCall.output,
             arguments: chunk.toolCall.arguments,
-            // A re-render must not close a panel the user opened: the open
-            // flag lives on the topic's tool state, which survives renders.
-            open: topic.tool?.open ?? false,
           };
         }
         if (chunk.approval) showApproval(chunk.approval);
@@ -807,13 +805,12 @@ export function initChat() {
 /// textContent, because model output is untrusted.
 ///
 /// The markup is rebuilt only when the raw text changed (a streaming reply
-/// costs a rebuild per chunk; a settled thread costs none), and an open
-/// disclosure stays open across those rebuilds.
+/// costs a rebuild per chunk; a settled thread costs none). Thinking notes
+/// are a quiet inline process block above the answer, never a disclosure.
 function renderMessageText(el: HTMLElement, content: string, markdown: boolean): void {
   const raw = content ?? "";
   if (el.dataset.raw === raw) return;
   el.dataset.raw = raw;
-  const wasOpen = el.querySelector("details")?.open ?? false;
   const { thoughts, body } = splitThinking(raw);
   if (!thoughts.length) {
     if (markdown) renderMarkdownInto(el, body);
@@ -821,20 +818,20 @@ function renderMessageText(el: HTMLElement, content: string, markdown: boolean):
     return;
   }
   el.replaceChildren();
-  const details = document.createElement("details");
-  details.className = "chat__msg__think";
-  details.open = wasOpen;
-  const summary = document.createElement("summary");
-  summary.textContent = "深度思考";
-  details.append(summary);
+  const note = document.createElement("div");
+  note.className = "think-note";
+  const label = document.createElement("div");
+  label.className = "think-note__label";
+  label.textContent = "思考过程";
+  note.append(label);
   for (const thought of thoughts) {
     const part = document.createElement("div");
-    part.className = "chat__msg__think__body";
+    part.className = "think-note__body";
     part.textContent = thought;
-    details.append(part);
+    note.append(part);
   }
   const answer = document.createElement("div");
   if (markdown) renderMarkdownInto(answer, body);
   else answer.textContent = body;
-  el.append(details, answer);
+  el.append(note, answer);
 }
