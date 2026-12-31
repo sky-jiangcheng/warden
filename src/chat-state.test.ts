@@ -136,12 +136,12 @@ describe("draftAfterSend — failure keeps the draft", () => {
 
 describe("savedThreadLabel — a shared thread says whether it earns a handoff", () => {
   it("marks a repository-scoped thread as saved", () => {
-    expect(savedThreadLabel("/Users/me/project")).toBe("由 Cinder 保存对话");
+    expect(savedThreadLabel("/Users/me/project")).toBe("本地主题 · 由 Warden 保存");
   });
 
   it("flags an unscoped thread as not writing a checkpoint", () => {
-    expect(savedThreadLabel(null)).toBe("由 Cinder 保存对话 · 未挂仓库，不写交接");
-    expect(savedThreadLabel("")).toBe("由 Cinder 保存对话 · 未挂仓库，不写交接");
+    expect(savedThreadLabel(null)).toBe("本地主题 · 未挂仓库，不写交接");
+    expect(savedThreadLabel("")).toBe("本地主题 · 未挂仓库，不写交接");
   });
 });
 

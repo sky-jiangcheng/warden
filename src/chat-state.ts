@@ -85,11 +85,11 @@ export function contextEditable(args: { busy: boolean }): boolean {
   return !args.busy;
 }
 
-/** The composer chip for a thread already saved to Cinder. A shared thread
+/** The composer chip for a thread saved in Warden's local store. A thread
  *  without a repository scope earns no milestone handoff, so the chip says
  *  that plainly instead of letting "saved conversation" read as "memorized". */
 export function savedThreadLabel(path: string | null): string {
-  return path ? "由 Cinder 保存对话" : "由 Cinder 保存对话 · 未挂仓库，不写交接";
+  return path ? "本地主题 · 由 Warden 保存" : "本地主题 · 未挂仓库，不写交接";
 }
 
 /** One short line describing a command's output, for the collapsed state.
