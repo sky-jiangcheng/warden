@@ -211,6 +211,36 @@ async fn repo_roots_remove(
     )
 }
 
+/// Changes how deep below each root the scanner walks.
+#[tauri::command]
+async fn repo_set_depth(
+    store: tauri::State<'_, RepoStore>,
+    depth: usize,
+) -> Result<RepoScan, errors::ApiError> {
+    let store = store.inner().clone();
+    errors::boundary(
+        "repo_set_depth",
+        run_repo_scan(move || repos::set_depth_and_scan(&store, depth)).await,
+        None,
+        None,
+    )
+}
+
+/// Merges external scan roots into Warden's own watchlist (one-shot import).
+#[tauri::command]
+async fn repo_import_roots(
+    store: tauri::State<'_, RepoStore>,
+    roots: Vec<String>,
+) -> Result<RepoScan, errors::ApiError> {
+    let store = store.inner().clone();
+    errors::boundary(
+        "repo_import_roots",
+        run_repo_scan(move || repos::import_roots_and_scan(&store, &roots)).await,
+        None,
+        None,
+    )
+}
+
 /// Follows or unfollows a repository.
 ///
 /// Following a repository is the user's answer to "is this one of yours?" —
@@ -1284,6 +1314,8 @@ pub fn run() {
             repo_scan,
             repo_roots_add,
             repo_roots_remove,
+            repo_set_depth,
+            repo_import_roots,
             repo_set_favorite,
             repo_dismiss,
             repo_set_projects,
@@ -1314,6 +1346,7 @@ mod tests {
             new_repos: vec![repo],
             projects: Vec::new(),
             truncated: false,
+            max_depth: 2,
             problem: None,
         };
         let value = serde_json::to_value(&scan).expect("serialize");

@@ -32,13 +32,21 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-/// How deep below a scan root the search goes.
-///
-/// The root itself is always examined, and so are the directories below it,
-/// down to this many levels. Two levels is enough to cover the common
-/// layouts — `~/work/company/repo` and `~/work/repo` — without walking a
-/// home directory that holds a hundred thousand files.
-pub const MAX_DEPTH: usize = 2;
+/// Default depth below a scan root, and the allowed range when the user
+/// tunes it in Settings → 项目. Two covers `~/work/company/repo` and
+/// `~/work/repo`; three reaches `~/work/company/group/repo`. Higher values
+/// are allowed on demand but bounded so a home-directory root cannot turn
+/// into an unbounded walk.
+pub const DEFAULT_MAX_DEPTH: usize = 2;
+pub const MAX_DEPTH_LIMIT: usize = 5;
+
+fn default_max_depth() -> usize {
+    DEFAULT_MAX_DEPTH
+}
+
+pub fn clamp_depth(depth: usize) -> usize {
+    depth.clamp(1, MAX_DEPTH_LIMIT)
+}
 
 /// The most repositories one scan reports.
 ///
@@ -69,7 +77,7 @@ pub struct RepoEntry {
 }
 
 /// The user's watchlist: where to look, and what the user decided.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RepoWatchlist {
     /// Directories the scan starts from.
@@ -81,6 +89,20 @@ pub struct RepoWatchlist {
     /// Repositories the user said "not this one" to.
     #[serde(default)]
     pub dismissed: Vec<String>,
+    /// How deep below each root the walk descends (1–5, default 2).
+    #[serde(default = "default_max_depth")]
+    pub max_depth: usize,
+}
+
+impl Default for RepoWatchlist {
+    fn default() -> Self {
+        Self {
+            roots: Vec::new(),
+            favorites: Vec::new(),
+            dismissed: Vec::new(),
+            max_depth: DEFAULT_MAX_DEPTH,
+        }
+    }
 }
 
 impl RepoWatchlist {
@@ -182,6 +204,8 @@ pub struct RepoScan {
     pub projects: Vec<ProjectCandidate>,
     /// The scan stopped early because it hit the repository limit.
     pub truncated: bool,
+    /// Depth used for this scan (1–5), echoed so the UI can render its control.
+    pub max_depth: usize,
     /// Why the scan could not be read or run.
     pub problem: Option<String>,
 }
@@ -336,11 +360,42 @@ pub fn set_projects_and_scan(store: &RepoStore, paths: &[String]) -> Result<Repo
     Ok(scan_into(&list.roots, &list, None))
 }
 
+/// Changes the scan depth and reports the new scan.
+pub fn set_depth_and_scan(store: &RepoStore, depth: usize) -> Result<RepoScan, String> {
+    let (mut list, _) = store.load();
+    list.max_depth = clamp_depth(depth);
+    store.save(&list)?;
+    Ok(scan_into(&list.roots, &list, None))
+}
+
+/// Merges external scan roots into this watchlist — used by the one-click
+/// "import memory source roots" action. Existing roots are kept, valid new
+/// directories are added absolute, and invalid or missing ones are skipped
+/// rather than poisoning the whole import. The watchlist stays Warden's own
+/// configuration: no database is shared with the external source.
+pub fn import_roots_and_scan(store: &RepoStore, roots: &[String]) -> Result<RepoScan, String> {
+    let (mut list, _) = store.load();
+    for raw in roots {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let Ok(absolute) = std::path::absolute(trimmed) else {
+            continue;
+        };
+        if absolute.is_dir() {
+            list.add_root(&absolute.to_string_lossy());
+        }
+    }
+    store.save(&list)?;
+    Ok(scan_into(&list.roots, &list, None))
+}
+
 /// Walks the roots and reports the repositories it finds.
 ///
 /// Returns the repositories and whether the scan was cut short by the
 /// repository limit.
-pub fn scan_roots(roots: &[String]) -> (Vec<RepoEntry>, bool) {
+pub fn scan_roots(roots: &[String], max_depth: usize) -> (Vec<RepoEntry>, bool) {
     let mut found: BTreeSet<PathBuf> = BTreeSet::new();
     let mut truncated = false;
 
@@ -356,7 +411,7 @@ pub fn scan_roots(roots: &[String]) -> (Vec<RepoEntry>, bool) {
         if !path.is_dir() {
             continue;
         }
-        collect(&path, MAX_DEPTH, &mut found, &mut truncated);
+        collect(&path, clamp_depth(max_depth), &mut found, &mut truncated);
     }
 
     let repos = found
@@ -379,7 +434,8 @@ pub fn scan_roots(roots: &[String]) -> (Vec<RepoEntry>, bool) {
 /// would read as the app losing the user's settings, when in fact the
 /// drive is not mounted.
 pub fn scan_into(roots: &[String], list: &RepoWatchlist, problem: Option<String>) -> RepoScan {
-    let (found, truncated) = scan_roots(roots);
+    let max_depth = clamp_depth(list.max_depth);
+    let (found, truncated) = scan_roots(roots, max_depth);
 
     let mut repos: Vec<RepoEntry> = found
         .into_iter()
@@ -418,6 +474,7 @@ pub fn scan_into(roots: &[String], list: &RepoWatchlist, problem: Option<String>
         new_repos,
         projects,
         truncated,
+        max_depth,
         problem,
     }
 }
@@ -583,7 +640,8 @@ mod tests {
         let repo = root.join("alpha");
         make_repo(&repo);
 
-        let (found, truncated) = scan_roots(&[root.to_string_lossy().into_owned()]);
+        let (found, truncated) =
+            scan_roots(&[root.to_string_lossy().into_owned()], DEFAULT_MAX_DEPTH);
         assert!(!truncated);
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].name, "alpha");
@@ -600,7 +658,7 @@ mod tests {
         std::fs::write(dir.join(".git"), "gitdir: /elsewhere/.git/worktrees/x")
             .expect("write the .git file");
 
-        let (found, _) = scan_roots(&[root.to_string_lossy().into_owned()]);
+        let (found, _) = scan_roots(&[root.to_string_lossy().into_owned()], DEFAULT_MAX_DEPTH);
         assert!(found.is_empty(), "a .git file must not count: {found:?}");
     }
 
@@ -611,7 +669,7 @@ mod tests {
         let root = temp_dir("root-repo");
         make_repo(&root);
 
-        let (found, _) = scan_roots(&[root.to_string_lossy().into_owned()]);
+        let (found, _) = scan_roots(&[root.to_string_lossy().into_owned()], DEFAULT_MAX_DEPTH);
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].path, root.to_string_lossy());
     }
@@ -630,7 +688,7 @@ mod tests {
         std::fs::create_dir_all(root.join("mid").join("deep")).expect("create the chain");
         make_repo(&root.join("mid").join("deep").join("gamma"));
 
-        let (found, _) = scan_roots(&[root.to_string_lossy().into_owned()]);
+        let (found, _) = scan_roots(&[root.to_string_lossy().into_owned()], DEFAULT_MAX_DEPTH);
         let names: Vec<&str> = found.iter().map(|r| r.name.as_str()).collect();
         assert!(names.contains(&"alpha"), "{names:?}");
         assert!(
@@ -648,7 +706,7 @@ mod tests {
         make_repo(&root.join("outer"));
         make_repo(&root.join("outer").join("inner"));
 
-        let (found, _) = scan_roots(&[root.to_string_lossy().into_owned()]);
+        let (found, _) = scan_roots(&[root.to_string_lossy().into_owned()], DEFAULT_MAX_DEPTH);
         let names: Vec<&str> = found.iter().map(|r| r.name.as_str()).collect();
         assert_eq!(names, vec!["outer"], "{names:?}");
     }
@@ -660,10 +718,13 @@ mod tests {
         let repo = root.join("shared");
         make_repo(&repo);
 
-        let (found, _) = scan_roots(&[
-            root.to_string_lossy().into_owned(),
-            repo.to_string_lossy().into_owned(),
-        ]);
+        let (found, _) = scan_roots(
+            &[
+                root.to_string_lossy().into_owned(),
+                repo.to_string_lossy().into_owned(),
+            ],
+            DEFAULT_MAX_DEPTH,
+        );
         assert_eq!(found.len(), 1, "{found:?}");
     }
 
@@ -677,6 +738,7 @@ mod tests {
             roots: vec![root.to_string_lossy().into_owned()],
             favorites: vec!["/Volumes/spare/elsewhere".to_string()],
             dismissed: vec![],
+            ..RepoWatchlist::default()
         };
 
         let scan = scan_into(&list.roots, &list, None);
@@ -801,8 +863,71 @@ mod tests {
     /// is not mounted is a normal state, not a failure.
     #[test]
     fn a_root_that_does_not_exist_is_skipped() {
-        let (found, truncated) = scan_roots(&["/definitely/not/here".to_string()]);
+        let (found, truncated) =
+            scan_roots(&["/definitely/not/here".to_string()], DEFAULT_MAX_DEPTH);
         assert!(found.is_empty());
         assert!(!truncated);
+    }
+}
+
+#[cfg(test)]
+mod depth_and_import_tests {
+    use super::*;
+
+    fn temp_dir(label: &str) -> PathBuf {
+        static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "warden-depth-{label}-{}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos(),
+            SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn depth_controls_how_deep_repositories_are_found() {
+        let root = temp_dir("depth");
+        let nested = root.join("a").join("b").join("deep");
+        std::fs::create_dir_all(nested.join(".git")).unwrap();
+        let path = root.to_string_lossy().into_owned();
+
+        let (shallow, _) = scan_roots(std::slice::from_ref(&path), 2);
+        assert!(shallow.is_empty());
+        let (deep, _) = scan_roots(&[path], 3);
+        assert_eq!(deep.len(), 1);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn import_roots_merges_without_duplicates_and_persists_depth() {
+        let dir = temp_dir("import");
+        let store = RepoStore::new(dir.join("repos.json"));
+        let existing = dir.join("one");
+        std::fs::create_dir_all(&existing).unwrap();
+        let added = dir.join("two");
+        std::fs::create_dir_all(&added).unwrap();
+
+        add_root_and_scan(&store, existing.to_str().unwrap()).unwrap();
+        let scan = import_roots_and_scan(
+            &store,
+            &[
+                existing.to_string_lossy().into_owned(),
+                added.to_string_lossy().into_owned(),
+                dir.join("missing").to_string_lossy().into_owned(),
+            ],
+        )
+        .unwrap();
+        assert_eq!(scan.roots.len(), 2);
+        assert_eq!(scan.max_depth, DEFAULT_MAX_DEPTH);
+
+        let deeper = set_depth_and_scan(&store, 4).unwrap();
+        assert_eq!(deeper.max_depth, 4);
+        assert_eq!(RepoStore::new(dir.join("repos.json")).load().0.max_depth, 4);
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

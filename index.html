@@ -235,7 +235,17 @@
             </form>
             <div class="repos__bar">
               <button class="btn" id="repo-scan" type="button">重新扫描</button>
+              <button class="btn" id="repo-import-roots" type="button">导入记忆源目录</button>
               <span class="meta" id="repo-detail"></span>
+            </div>
+            <div class="appearance-group appearance-group--compact">
+              <h3>扫描深度</h3>
+              <p>从扫描目录向下查找仓库的层数；目录层级更深时可调大</p>
+              <div class="segmented" id="repo-depth-options" role="group" aria-label="扫描深度">
+                <button class="segmented__btn" type="button" data-depth="2" aria-pressed="true">2 层</button>
+                <button class="segmented__btn" type="button" data-depth="3" aria-pressed="false">3 层</button>
+                <button class="segmented__btn" type="button" data-depth="4" aria-pressed="false">4 层</button>
+              </div>
             </div>
             <ul class="projects" id="projects" aria-label="可收藏的项目"></ul>
             <div class="projects__bar">

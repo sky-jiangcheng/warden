@@ -1390,6 +1390,7 @@ body { background: transparent; }
   border-bottom: 1px solid var(--border-subtle);
 }
 .appearance-group:first-child { padding-top: var(--space-3); }
+.appearance-group--compact { margin-top: var(--space-4); padding-top: var(--space-3); border-top: 1px solid var(--border-subtle); }
 .appearance-group h3 { margin: 0; font-size: var(--text-body); font-weight: 600; letter-spacing: var(--tracking-ui); }
 .appearance-group p { margin: var(--space-1) 0 var(--space-2); font-size: var(--text-small); line-height: 1.6; color: var(--text-tertiary); }
 .skill-list { display: flex; flex-direction: column; gap: 6px; }

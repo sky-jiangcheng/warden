@@ -10,7 +10,10 @@ fn main() {
         std::process::exit(2);
     };
 
-    let (repos, truncated) = repotory_agent_lib::repos::scan_roots(std::slice::from_ref(&root));
+    let (repos, truncated) = repotory_agent_lib::repos::scan_roots(
+        std::slice::from_ref(&root),
+        repotory_agent_lib::repos::DEFAULT_MAX_DEPTH,
+    );
     for repo in &repos {
         println!("{}", repo.path);
     }

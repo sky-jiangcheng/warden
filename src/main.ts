@@ -74,6 +74,7 @@ type RepoScan = {
   newRepos: RepoEntry[];
   projects: ProjectCandidate[];
   truncated: boolean;
+  maxDepth: number;
   problem: string | null;
 };
 
@@ -505,6 +506,55 @@ function renderRepos(scan: RepoScan, preserveSelection = false) {
     : "选中的项目会成为聊天时可附加的上下文。";
   setChip(chip, `${scan.projects.length} 个候选 · ${selected} 个已选`, selected > 0 ? "ok" : "quiet");
   detail.textContent = scan.truncated ? "扫到的仓库太多，只列了前一批 —— 把目录指得更准一点。" : "";
+  const depthGroup = pick<HTMLElement>("#repo-depth-options");
+  for (const btn of depthGroup.querySelectorAll<HTMLButtonElement>("[data-depth]")) {
+    btn.setAttribute("aria-pressed", String(Number(btn.dataset.depth) === scan.maxDepth));
+  }
+}
+
+/// One-shot import of the optional memory source's scan roots into Warden's
+/// own watchlist. Configuration only — no shared database, no runtime
+/// dependency: once imported, Warden scans these roots on its own.
+async function importMemoryRoots(): Promise<void> {
+  const button = pick<HTMLButtonElement>("#repo-import-roots");
+  const detail = pick<HTMLElement>("#repo-detail");
+  button.disabled = true;
+  try {
+    const raw = await invoke<string>("mcp_call_tool", {
+      name: "repotory_config_get",
+      arguments: {},
+    });
+    const parsed = JSON.parse(raw) as { scan_roots?: unknown };
+    const roots = Array.isArray(parsed.scan_roots)
+      ? parsed.scan_roots.filter((r): r is string => typeof r === "string")
+      : [];
+    if (roots.length === 0) {
+      detail.textContent = "记忆源没有提供扫描目录。";
+      return;
+    }
+    const previous = new Set(lastScan?.roots ?? []);
+    const next = await invoke<RepoScan>("repo_import_roots", { roots });
+    renderRepos(next, true);
+    const added = next.roots.filter((r) => !previous.has(r)).length;
+    detail.textContent = `已导入记忆源扫描目录（新增 ${added} 个，共 ${next.roots.length} 个）。`;
+  } catch (error) {
+    detail.textContent = error instanceof Error ? error.message : String(error);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+function initRepoControls(): void {
+  pick<HTMLButtonElement>("#repo-import-roots").addEventListener("click", () => void importMemoryRoots());
+  pick<HTMLElement>("#repo-depth-options").addEventListener("click", (event) => {
+    const btn = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-depth]");
+    if (!btn) return;
+    const depth = Number(btn.dataset.depth);
+    void invoke<RepoScan>("repo_set_depth", { depth }).then(
+      (next) => renderRepos(next, true),
+      (err: unknown) => { pick<HTMLElement>("#repo-error").textContent = String(err); },
+    );
+  });
 }
 
 /// One checkbox row. A parent folder is labelled with how many checkouts it
@@ -1075,6 +1125,7 @@ function main() {
   initSheets();
   initSettingsTabs();
   initPetToggle();
+  if (desktop) initRepoControls();
   chat = initChat();
   // The "new repository" bubble stays a top-level surface. Moving it into the
   // repository sheet (a closed <dialog>) meant the question never appeared
@@ -1157,7 +1208,7 @@ function main() {
     pick<HTMLElement>("#cinder-projects").appendChild(cinderEmpty);
     pick<HTMLElement>("#memory-path").textContent = browserNote;
     pick<HTMLElement>("#tray-path").textContent = "浏览器预览没有托盘与快捷键；设置页仍可切换。";
-    for (const id of ["#root-add", "#repo-scan", "#repo-save-projects", "#provider-save", "#provider-fetch-models", "#provider-test", "#provider-retry", "#memory-retry"]) pick<HTMLButtonElement>(id).disabled = true;
+    for (const id of ["#root-add", "#repo-scan", "#repo-import-roots", "#repo-save-projects", "#provider-save", "#provider-fetch-models", "#provider-test", "#provider-retry", "#memory-retry"]) pick<HTMLButtonElement>(id).disabled = true;
   }
 
   // --- page switching --------------------------------------------------
