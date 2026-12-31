@@ -259,25 +259,32 @@ pub fn hide_chat<R: Runtime>(app: &AppHandle<R>) {
     set_policy(app, true);
 }
 
-/// Show or hide the desk pet, remembering the choice.
+/// Show or hide the desk pet, remembering the choice. Shared by the tray menu
+/// and the Settings toggle so they never disagree.
 ///
 /// The tray is the resident surface; the pet is decoration the user may not
 /// want on screen. Hiding it must not end the app or disable ⌥ Space.
+pub fn set_companion_shown<R: Runtime>(app: &AppHandle<R>, visible: bool) -> Result<(), String> {
+    let result = if visible {
+        show_surface(app, "companion", false)
+    } else {
+        hide_surface(app, "companion")
+    };
+    if let Err(error) = result {
+        eprintln!("[window] {error}");
+        return Err(error);
+    }
+    set_companion_visible(app, visible);
+    let _ = app.emit("warden:companion-visibility", visible);
+    Ok(())
+}
+
 pub fn toggle_companion<R: Runtime>(app: &AppHandle<R>) {
     let Some(window) = app.get_webview_window("companion") else {
         return;
     };
     let visible = window.is_visible().unwrap_or(false);
-    let result = if visible {
-        window.hide().map_err(|e| e.to_string())
-    } else {
-        show_surface(app, "companion", false)
-    };
-    if let Err(error) = result {
-        eprintln!("[window] {error}");
-        return;
-    }
-    set_companion_visible(app, !visible);
+    let _ = set_companion_shown(app, !visible);
 }
 
 /// Apply the saved desk-pet preference at startup. The window is created

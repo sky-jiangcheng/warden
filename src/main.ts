@@ -1034,6 +1034,38 @@ function renderSession(body: HTMLElement, panel: Panels["memory"]): void {
   body.append(pre);
 }
 
+/// Desk-pet visibility toggle in Settings → 通用, backed by the same
+/// `preferences.json` as the tray menu. The Rust side emits a visibility
+/// event so the two controls stay in sync when either one is used.
+function initPetToggle(): void {
+  const group = pick<HTMLElement>("#pet-options");
+  const sync = (visible: boolean): void => {
+    for (const btn of group.querySelectorAll<HTMLButtonElement>("[data-pet]")) {
+      btn.setAttribute("aria-pressed", String(btn.dataset.pet === (visible ? "show" : "hide")));
+    }
+  };
+  if (!desktop) {
+    group.hidden = true;
+    return;
+  }
+  void invoke<boolean>("companion_visible")
+    .then(sync)
+    .catch(() => { /* browser preview keeps the default state */ });
+  group.addEventListener("click", (event) => {
+    const btn = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-pet]");
+    if (!btn) return;
+    const visible = btn.dataset.pet === "show";
+    void invoke("companion_set_visible", { visible })
+      .then(() => sync(visible))
+      .catch((error) => {
+        const note = pick<HTMLElement>("#tray-path");
+        note.textContent = `桌宠切换失败：${errorText(error)}`;
+      });
+  });
+  void listen<boolean>("warden:companion-visibility", (event) => sync(event.payload))
+    .catch(() => { /* plain browser: no backend events */ });
+}
+
 function main() {
   initAppearance();
   if (new URLSearchParams(location.search).get("surface") === "companion") {
@@ -1042,6 +1074,7 @@ function main() {
   }
   initSheets();
   initSettingsTabs();
+  initPetToggle();
   chat = initChat();
   // The "new repository" bubble stays a top-level surface. Moving it into the
   // repository sheet (a closed <dialog>) meant the question never appeared
@@ -1116,6 +1149,7 @@ function main() {
     void loadRepos();
   } else {
     for (const id of ["#memory-chip", "#provider-chip", "#repo-chip", "#tray-chip"]) setChip(pick<HTMLElement>(id), "未连接", "quiet");
+    pick<HTMLElement>("#pet-options").hidden = true;
     setReadOnlyChip(pick<HTMLElement>("#cinder-chip"), "未连接", "quiet");
     const cinderEmpty = document.createElement("li");
     cinderEmpty.className = "roots__empty";

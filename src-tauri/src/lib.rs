@@ -871,6 +871,24 @@ async fn refuse_command<R: tauri::Runtime>(
 }
 
 #[tauri::command]
+fn companion_visible<R: tauri::Runtime>(app: tauri::AppHandle<R>) -> bool {
+    tray::companion_visible(&app)
+}
+
+#[tauri::command]
+fn companion_set_visible<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    visible: bool,
+) -> Result<(), errors::ApiError> {
+    errors::boundary(
+        "companion_set_visible",
+        tray::set_companion_shown(&app, visible).map_err(errors::ApiError::from),
+        None,
+        None,
+    )
+}
+
+#[tauri::command]
 fn companion_show_chat<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
 ) -> Result<(), errors::ApiError> {
@@ -1256,6 +1274,8 @@ pub fn run() {
             conversation_set_path,
             skill_list,
             skill_read,
+            companion_visible,
+            companion_set_visible,
             companion_show_chat,
             companion_hide_chat,
             companion_hide,
